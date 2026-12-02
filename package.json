@@ -1,8 +1,8 @@
 {
     "name": "strimz",
-    "version": "1.4.21",
+    "version": "1.4.22",
     "main": "src/main.js",
-    "description": "Strimz v1.4.21",
+    "description": "Strimz v1.4.22",
     "type": "module",
     "license": "MIT",
     "repository": {
