@@ -1,6 +1,6 @@
 {
     "name": "strimz",
-    "version": "1.4.25",
+    "version": "1.4.26",
     "main": "src/main.js",
     "description": "Strimz v1.4.23",
     "type": "module",
