@@ -106,7 +106,7 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
               <Link
                 key={i}
                 to={link}
-                className={twMerge(`px-4 py-1 hover:bg-stone-800 rounded-sm transition-colors duration-150 cursor-pointer text-stone-300 hover:text-stone-50 ${isActive && 'font-bold bg-stone-800 text-white'}`)}
+                className={twMerge(`whitespace-nowrap px-3 xl:px-4 py-1 hover:bg-stone-800 rounded-sm transition-colors duration-150 cursor-pointer text-stone-300 hover:text-stone-50 ${isActive && 'font-bold bg-stone-800 text-white'}`)}
               >
                 {title}
               </Link>
@@ -123,6 +123,9 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
           onClick={handleUpdateClick}
           className={twMerge(`
             relative
+            shrink-0
+            overflow-visible
+            whitespace-nowrap
             gap-2
             text-sm
             py-1.5
@@ -136,12 +139,24 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
               : 'bg-stone-800 hover:bg-stone-700 text-blue-300'}
           `)}
         >
-          <MdOutlineBrowserUpdated className='text-lg' />
-          <span>
-            {isUpdateReady
-              ? 'Update ready'
-              : `Downloading update${updateProgress !== null ? ` ${Math.floor(updateProgress)}%` : '...'}`}
-          </span>
+          <MdOutlineBrowserUpdated className='shrink-0 text-lg' />
+          {isUpdateReady ? (
+            <span>Update ready</span>
+          ) : (
+            <>
+              {/* One line always: the words only where the nav has room, the tooltip says it otherwise */}
+              <span className='tabular-nums'>
+                <span className='hidden xl:inline'>Downloading update </span>
+                {updateProgress !== null ? `${Math.floor(updateProgress)}%` : <span className='xl:hidden'>...</span>}
+                {updateProgress === null && <span className='hidden xl:inline'>...</span>}
+              </span>
+              {updateProgress !== null && (
+                <span className='pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-stone-700'>
+                  <span className='block h-full bg-blue-400 transition-[width] duration-500' style={{ width: `${Math.min(100, updateProgress)}%` }} />
+                </span>
+              )}
+            </>
+          )}
           {isUpdateReady && (
             // Inset from the right edge: the ping grows to twice the dot's size, and past the
             // edge of the page it would make the page scroll sideways on every pulse

@@ -114,7 +114,7 @@ const Search = () => {
             id='searchInput'
             autoComplete='off'
             placeholder='Search movies or IMDb codes...'
-            className='text-black text-sm font-semibold px-1 py-1 placeholder:opacity-75 outline-none rounded-l-sm bg-white w-full md:w-[200px] md:focus:w-[320px] lg:w-[320px] lg:focus:w-[440px] transition-all duration-100'
+            className='text-black text-sm font-semibold px-1 py-1 placeholder:opacity-75 outline-none rounded-l-sm bg-white w-full md:w-[200px] md:focus:w-[320px] lg:w-[240px] lg:focus:w-[360px] xl:w-[320px] xl:focus:w-[440px] transition-all duration-100'
             value={query as string}
             onChange={onInputChange}
             onFocus={() => setMenuOpen(true)}
