@@ -45,6 +45,8 @@ interface ControlsProps {
     handleFullScreen: () => void;
     handleSkipForward: () => void;
     handleSkipBackward: () => void;
+    /** The user removed the subtitles file (X in the subtitles panel) */
+    onSubtitleRemoved?: () => void;
 }
 
 const Controls = ({
@@ -62,6 +64,7 @@ const Controls = ({
     handleFullScreen,
     handleSkipForward,
     handleSkipBackward,
+    onSubtitleRemoved,
 }: ControlsProps) => {
     const dispatch = useAppDispatch();
     const [searchParams] = useSearchParams();
@@ -1232,6 +1235,7 @@ const Controls = ({
                         // A download still in flight must not bring the removed subtitles back
                         subtitleRequestRef.current += 1;
                         setIsDownloadingSubs(false);
+                        onSubtitleRemoved?.();
                     }}
                 />
                 {/* Manual subtitle file upload button below selector */}

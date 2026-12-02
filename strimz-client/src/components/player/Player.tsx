@@ -221,10 +221,14 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         fileId: activeSubtitleFileId,
         delay: subtitleDelay,
     } : null, [activeSubtitlePath, activeSubtitleLang, activeSubtitleFileId, subtitleDelay]);
-    const subtitleRecordRef = useRef(subtitleRecord);
-    subtitleRecordRef.current = subtitleRecord;
-    // Until the saved subtitles were restored (or found missing), progress saves keep them as they are
-    const subtitleRestoreDoneRef = useRef(false);
+    // What progress saves write as the subtitles, following what the user does:
+    // - undefined: nothing picked in this playback, the saved subtitles are kept
+    // - a file: picked (or restored), with its delay
+    // - null: removed with the X
+    // The subtitle state being cleared for any other reason is not a choice and is not saved:
+    // leaving the player clears it while the player is still mounted, and its last progress
+    // save would otherwise erase the subtitles to restore next time.
+    const savedSubtitleRef = useRef<WatchedSubtitle | null | undefined>(undefined);
     const [subtitleNotice, setSubtitleNotice] = useState<string | null>(null);
 
     const lastDurationRef = useRef(0);
@@ -274,7 +278,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                 kind: isEpisode ? 'episode' : 'movie',
                 movie: playingMovie,
                 fileName: filePath || undefined,
-                ...(subtitleRestoreDoneRef.current ? { subtitle: subtitleRecordRef.current } : {}),
+                ...(savedSubtitleRef.current !== undefined ? { subtitle: savedSubtitleRef.current } : {}),
             });
         }, 5000);
         throttledSavePlaybackPosition.current = saveProgress;
@@ -867,15 +871,13 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     // It is looked up in the subtitles folder (then where it was used from); if it's gone, say so.
     // Runs after the effect above, which may reset the subtitle selection on mount.
     useEffect(() => {
-        subtitleRestoreDoneRef.current = false;
+        // A new movie or file: nothing picked for it yet
+        savedSubtitleRef.current = undefined;
         setSubtitleNotice(null);
         const saved = isResume
             ? findHistoryEntry({ key: progressKey, hash: identityHash, fileName: filePath })?.subtitle
             : null;
-        if (!saved?.path && !saved?.fileName) {
-            subtitleRestoreDoneRef.current = true;
-            return;
-        }
+        if (!saved?.path && !saved?.fileName) return;
 
         let cancelled = false;
         const defaultDir = getDefaultSubtitlesPath(settings.downloadsFolderPath);
@@ -902,9 +904,6 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                 if (cancelled) return;
                 console.error('Error looking for the saved subtitles file:', error);
                 setSubtitleNotice(`The subtitles file used last time (${fileName}) couldn't be loaded.`);
-            })
-            .finally(() => {
-                if (!cancelled) subtitleRestoreDoneRef.current = true;
             });
 
         return () => {
@@ -914,12 +913,25 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [progressKey, isResume, settings.subtitlesFolderPath, settings.downloadsFolderPath]);
 
-    // Save a change of subtitles (picked, removed, delay) without waiting for playback to save
-    useEffect(() => {
+    const saveSubtitleChoice = useCallback(() => {
         const video = videoRef.current;
-        if (!subtitleRestoreDoneRef.current || !video || video.currentTime <= 0) return;
+        if (!video || video.currentTime <= 0) return;
         throttledSavePlaybackPosition.current?.(video.currentTime);
-    }, [subtitleRecord]);
+    }, []);
+
+    // A file picked (or restored), or its delay changed: saved without waiting for playback to save.
+    // Its becoming empty is left out on purpose (see savedSubtitleRef).
+    useEffect(() => {
+        if (!subtitleRecord) return;
+        savedSubtitleRef.current = subtitleRecord;
+        saveSubtitleChoice();
+    }, [subtitleRecord, saveSubtitleChoice]);
+
+    // Removed with the X: the one way to save "no subtitles"
+    const handleSubtitleRemoved = useCallback(() => {
+        savedSubtitleRef.current = null;
+        saveSubtitleChoice();
+    }, [saveSubtitleChoice]);
 
     // The notice stays a while once the video shows, then goes away by itself
     useEffect(() => {
@@ -1130,6 +1142,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
 
                         <Controls
                             ref={videoRef as RefObject<HTMLVideoElement>}
+                            onSubtitleRemoved={handleSubtitleRemoved}
                             isPlaying={isPlaying}
                             setIsPlaying={setIsPlaying}
                             controlsVisible={controlsVisible}
