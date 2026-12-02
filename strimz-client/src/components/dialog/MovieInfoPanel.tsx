@@ -5,8 +5,7 @@ import TitleWrapper from './TitleWrapper';
 import CloseButton from '../CloseButton';
 import { Movie } from '../MovieCard';
 import { DiskSpaceInfo, DownloadProgressData, Torrent } from '../../utils/types';
-import { formatBytes, formatBytesPerSecond } from '@/utils/bytes';
-import { msToReadableTime } from '@/utils/formatTime';
+import DownloadProgressCard from '../DownloadProgressCard';
 import QualitySelector from './QualitySelector';
 import TorrentSelector from './TorrentSelector';
 import FileSize from './FileSize';
@@ -22,7 +21,6 @@ import { downloadSubtitleFromApi } from '@/services/subtitles';
 import { selectAvailableSubtitlesLanguages, selectSubtitleFilePath, selectSubtitleLang, selectLanguageFiles, selectSelectedSubtitleFileId, selectSelectedTorrent } from '@/store/movies/movies.selectors';
 import SubtitlesSelector from './SubtitlesSelector';
 import { addNewTorrent, pauseDownload, playTorrent, resumeDownload } from '@/services/movies';
-import { BsPause, BsPlay } from 'react-icons/bs';
 import { selectSocket } from '@/store/socket/socket.selectors';
 import { fetchAllDownloadsAsync } from '@/store/downloads/downloads.slice';
 import { getDownloadsCache, saveDownloadPoster } from '@/utils/downloadsCache';
@@ -703,63 +701,18 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
                             transition={{ duration: 0.28, ease: 'easeOut' }}
                             className="overflow-hidden"
                         >
-                            <div className="rounded-sm bg-stone-900 px-2 py-2">
-                                <div className="flex items-center justify-between gap-2 text-xs text-white">
-                                    <span className="truncate">
-                                        {downloadProgress.done ? 'Download complete' : downloadProgress.paused ? 'Paused' : 'Downloading'}
-                                        {downloadProgress.fileName ? ` · ${downloadProgress.fileName}` : ''}
-                                    </span>
-                                    <span className="flex shrink-0 items-center gap-1">
-                                        <span className="tabular-nums">
-                                            {Math.min(100, Math.round((downloadProgress.progress || 0) * 100))}%
-                                        </span>
-                                        {!downloadProgress.done && (
-                                            <Button
-                                                title={downloadProgress.paused ? 'Resume download' : 'Pause download'}
-                                                onClick={toggleDownload}
-                                                className='aspect-square h-6 w-6 p-0 hover:bg-stone-700'
-                                            >
-                                                {downloadProgress.paused ? <BsPlay /> : <BsPause />}
-                                            </Button>
-                                        )}
-                                    </span>
-                                </div>
-                                <div className="relative mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-800">
-                                    <motion.div
-                                        className={`h-full ${downloadProgress.done ? 'bg-green-400' : downloadProgress.paused ? 'bg-blue-300' : 'bg-blue-500'}`}
-                                        initial={{ width: 0 }}
-                                        animate={{ width: `${Math.min(100, (downloadProgress.progress || 0) * 100)}%` }}
-                                        transition={{ type: 'spring', stiffness: 140, damping: 22 }}
-                                    />
-                                    {!downloadProgress.done && !downloadProgress.paused && (
-                                        <motion.div
-                                            className="absolute inset-y-0 w-1/4 bg-gradient-to-r from-transparent via-white/50 to-transparent"
-                                            initial={{ x: '-120%' }}
-                                            animate={{ x: '420%' }}
-                                            transition={{ repeat: Infinity, duration: 1.35, ease: 'linear' }}
-                                        />
-                                    )}
-                                </div>
-                                <div className="mt-1.5 flex justify-between gap-2 text-xs text-stone-400">
-                                    <span>
-                                        {formatBytes(downloadProgress.downloaded || 0)}
-                                        {selectedTorrent?.size ? ` / ${selectedTorrent.size}` : ''}
-                                    </span>
-                                    <span>
-                                        {downloadProgress.done
-                                            ? 'Done'
-                                            : downloadProgress.paused
-                                                ? 'Paused'
-                                                : formatBytesPerSecond(downloadProgress.speed || 0)}
-                                    </span>
-                                </div>
-                                <p className="text-xs text-stone-500">
-                                    {downloadProgress.peers || 0} peers
-                                    {downloadProgress.timeRemaining > 0 && !downloadProgress.done
-                                        ? ` · ${msToReadableTime(downloadProgress.timeRemaining)} left`
-                                        : ''}
-                                </p>
-                            </div>
+                            <DownloadProgressCard
+                                progress={downloadProgress.progress}
+                                done={downloadProgress.done}
+                                paused={downloadProgress.paused}
+                                label={downloadProgress.fileName}
+                                downloaded={downloadProgress.downloaded}
+                                totalSize={selectedTorrent?.size}
+                                speed={downloadProgress.speed}
+                                peers={downloadProgress.peers}
+                                timeRemaining={downloadProgress.timeRemaining}
+                                onTogglePause={toggleDownload}
+                            />
                         </motion.div>
                     )}
                 </AnimatePresence>

@@ -18,12 +18,12 @@ import { selectSettings } from '@/store/settings/settings.selectors';
 import { selectSocket } from '@/store/socket/socket.selectors';
 import { formatBytesPerSecond, formatBytes } from '@/utils/bytes';
 import { DownloadProgressData } from '@/utils/types';
-import { msToReadableTime } from '@/utils/formatTime';
 import { API_URL } from '@/utils/constants';
 import throttle from 'lodash.throttle';
-import React, { useCallback, useEffect, useRef, useState, useMemo, ChangeEvent, FormEvent } from 'react';
-import { BsPause, BsPlay, BsPlayFill, BsTrash } from 'react-icons/bs';
-import { BiChevronDown, BiFolder, BiFolderOpen, BiSearch } from 'react-icons/bi';
+import React, { useEffect, useRef, useState, useMemo, ChangeEvent } from 'react';
+import { BsDownload, BsPlayFill, BsTrash } from 'react-icons/bs';
+import { BiChevronDown, BiFolder, BiFolderOpen, BiMoviePlay, BiSearch } from 'react-icons/bi';
+import DownloadProgressCard from '@/components/DownloadProgressCard';
 import { MdFileDownloadDone } from 'react-icons/md';
 import { useNavigate } from 'react-router-dom';
 import { twMerge } from 'tailwind-merge';
@@ -130,27 +130,6 @@ const DownloadsPage = () => {
         window.addEventListener('scroll', handleBackToTopButton);
         return () => window.removeEventListener('scroll', handleBackToTopButton);
     }, []);
-
-    const bufferWidth = useCallback((hash: string) => {
-        const dl = downloadsStatus.find(d => d.hash === hash);
-
-        return dl ? Number((dl.progress * 100).toFixed(2)) : 0;
-    }, [downloadsStatus]);
-    const isDownloading = useCallback((hash: string) => {
-        const dl = downloadsStatus.find(d => d.hash === hash);
-
-        return dl ? !dl.done && !dl.paused : false;
-    }, [downloadsStatus]);
-    const downloadSpeed = useCallback((hash: string) => {
-        const dl = downloadsStatus.find(d => d.hash === hash);
-
-        return dl ? formatBytesPerSecond(dl?.speed ?? 0) : 0;
-    }, [downloadsStatus]);
-    const isPaused = useCallback((hash: string) => {
-        const dl = downloadsStatus.find(d => d.hash === hash);
-
-        return dl?.paused || false;
-    }, [downloadsStatus]);
 
     // Fetch downloaded files when component mounts or settings change
     useEffect(() => {
@@ -925,6 +904,248 @@ const DownloadsPage = () => {
         dispatch,
     ]);
 
+    // Everything one card needs, from the live socket status first, then the downloads cache
+    const getItemView = (download: CombinedDownload, isCompleted: boolean) => {
+        const hasHash = !!download.hash;
+        const fileOnly = download.isFileOnly;
+        const cache = getDownloadsCache();
+
+        let cachedInfo: CachedDownloadInfo | null = download.hash ? cache[download.hash.toLowerCase()] ?? null : null;
+        if (!cachedInfo) {
+            for (const info of Object.values(cache) as CachedDownloadInfo[]) {
+                if (download.name === info.title ||
+                    download.title === info.title ||
+                    download.name.includes(info.title) ||
+                    info.title.includes(download.name)) {
+                    cachedInfo = info;
+                    break;
+                }
+            }
+        }
+
+        const live = hasHash ? downloadsStatus.find(s => s.hash === download.hash) ?? null : null;
+        const sizeBytes = cachedInfo?.sizeBytes || 0;
+
+        // 0..1
+        let progress = 1;
+        if (isCompleted) {
+            progress = 1;
+        } else if (hasHash) {
+            progress = live?.progress || cachedInfo?.progress || 0;
+        } else if (fileOnly && download.fileSize && sizeBytes) {
+            progress = Math.min(1, download.fileSize / sizeBytes);
+        }
+
+        const paused = hasHash
+            ? (live ? Boolean(live.paused) : Boolean(cachedInfo?.paused))
+            : false;
+        const downloaded = live?.downloaded || cachedInfo?.downloaded || (fileOnly ? download.fileSize : 0) || progress * sizeBytes;
+
+        return {
+            key: download.hash || `file-${download.name}`,
+            hasHash,
+            fileOnly,
+            displayTitle: cachedInfo?.title || download.title || download.name,
+            posterUrl: cachedInfo?.poster || download.poster,
+            progress,
+            paused,
+            isQueued: Boolean(live?.queued),
+            downloaded,
+            totalSize: sizeBytes ? formatBytes(sizeBytes) : undefined,
+            completedSize: download.fileSize || sizeBytes || 0,
+            speed: live?.speed ?? cachedInfo?.speed ?? 0,
+            peers: live?.peers ?? cachedInfo?.peers ?? null,
+            timeRemaining: live?.timeRemaining ?? cachedInfo?.timeRemaining ?? null,
+            uploadSpeed: live?.uploadSpeed ?? 0,
+            isSeeding: Boolean(isCompleted && hasHash && live && !live.paused),
+            isPendingVerification: download.isPendingVerification === true,
+        };
+    };
+
+    const deleteItem = (download: CombinedDownload, displayTitle: string) => {
+        if (download.hash) {
+            clearTorrentHandler(download.hash, `${settings.downloadsFolderPath}/${download.name}`);
+        } else {
+            handleDeleteFileOnly(download.name, displayTitle);
+        }
+    };
+
+    const renderDownloadItem = (download: CombinedDownload, isCompleted: boolean) => {
+        const view = getItemView(download, isCompleted);
+        const { hasHash, fileOnly, displayTitle, posterUrl, isPendingVerification } = view;
+        const showFileName = !collectionKey(download.name) && download.name !== displayTitle;
+
+        return (
+            <div
+                key={view.key}
+                className={twMerge(
+                    'group relative flex gap-3 w-full rounded-md border border-stone-700/60 bg-stone-800/80 p-3 transition-colors duration-150',
+                    isPendingVerification ? 'opacity-50 pointer-events-none' : 'hover:border-stone-600 hover:bg-stone-800'
+                )}
+            >
+                {isPendingVerification && (
+                    <div className='absolute inset-0 z-10 flex flex-col items-center justify-center rounded-md bg-stone-900/80'>
+                        <LoadingIcon size={30} className='!opacity-100' />
+                        <p className='mt-2 text-sm font-medium text-white'>Loading...</p>
+                    </div>
+                )}
+
+                {/* Poster, or a placeholder so every card lines up */}
+                <div className='shrink-0'>
+                    {posterUrl ? (
+                        <img
+                            src={posterUrl}
+                            alt={displayTitle}
+                            className='aspect-[2/3] w-[72px] md:w-[96px] rounded-sm object-cover shadow-md'
+                        />
+                    ) : (
+                        <div className='flex aspect-[2/3] w-[72px] md:w-[96px] items-center justify-center rounded-sm bg-stone-900 text-3xl text-stone-600'>
+                            <BiMoviePlay />
+                        </div>
+                    )}
+                </div>
+
+                <div className='flex min-w-0 flex-1 flex-col gap-2'>
+                    <div className='flex min-w-0 items-start gap-2'>
+                        <div className='min-w-0 flex-1'>
+                            <p className='line-clamp-2 break-words text-base md:text-lg font-medium text-stone-100'>{displayTitle}</p>
+                            {showFileName && (
+                                <p className='truncate text-xs italic text-stone-500' title={download.name}>{download.name}</p>
+                            )}
+                        </div>
+
+                        <div className='flex shrink-0 items-center gap-0.5'>
+                            <Button
+                                title='Open folder'
+                                onClick={() => window.electronAPI.openFolder(`${settings.downloadsFolderPath}/${download.name}`)}
+                                disabled={isPendingVerification}
+                                className='aspect-square bg-transparent text-stone-400 hover:bg-stone-700 hover:text-stone-100'
+                            >
+                                <BiFolderOpen />
+                            </Button>
+                            <Button
+                                title={isCompleted ? 'Delete download' : 'Cancel and delete download'}
+                                onClick={() => deleteItem(download, displayTitle)}
+                                disabled={isPendingVerification}
+                                className='aspect-square bg-transparent text-stone-400 hover:bg-red-500/20 hover:text-red-400'
+                            >
+                                <BsTrash />
+                            </Button>
+                        </div>
+                    </div>
+
+                    {isCompleted ? (
+                        <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-400'>
+                            <span className='flex items-center gap-1 text-green-400'>
+                                <MdFileDownloadDone className='text-sm' />
+                                {fileOnly && !hasHash ? 'Completed (file only)' : 'Completed'}
+                            </span>
+                            {view.completedSize > 0 && <span>{formatBytes(view.completedSize)}</span>}
+                            {view.isSeeding && (
+                                <span className='flex items-center gap-1.5'>
+                                    <span className='h-1.5 w-1.5 animate-pulse rounded-full bg-green-400' />
+                                    Seeding{view.uploadSpeed ? ` · ${formatBytesPerSecond(view.uploadSpeed)}` : ''}
+                                    <button
+                                        type='button'
+                                        onClick={() => {
+                                            if (!download.hash) return;
+                                            const hash = download.hash;
+                                            stopSeeding(hash);
+                                            setDownloadsStatus((prev) => prev.map((status) => (
+                                                status.hash === hash ? { ...status, paused: true, uploadSpeed: 0 } : status
+                                            )));
+                                        }}
+                                        className='cursor-pointer text-blue-500 hover:text-blue-400'
+                                    >
+                                        Stop
+                                    </button>
+                                </span>
+                            )}
+                        </div>
+                    ) : (hasHash || fileOnly) && (
+                        <DownloadProgressCard
+                            progress={view.progress}
+                            paused={view.paused || view.isQueued}
+                            queued={view.isQueued}
+                            downloaded={view.downloaded}
+                            totalSize={view.totalSize}
+                            speed={view.speed}
+                            peers={view.peers}
+                            timeRemaining={view.timeRemaining}
+                            disabled={isPendingVerification}
+                            onTogglePause={hasHash && download.hash
+                                ? () => view.paused ? resumeDownloadHandler(download.hash!) : pauseDownloadHandler(download.hash!)
+                                : undefined}
+                        />
+                    )}
+
+                    <div className='mt-auto flex justify-end'>
+                        {hasHash && download.hash && (
+                            <Button
+                                onClick={() => handlePlay(download.slug, download.hash, download.title, '', download.filePath, download.name)}
+                                disabled={!download.slug || isPendingVerification}
+                                title={!download.slug ? 'Slug not available yet' : (isCompleted ? 'Watch now' : 'Continue stream')}
+                                className='gap-1.5 bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-500'
+                            >
+                                <BsPlayFill />
+                                {isCompleted ? 'Watch now' : 'Continue stream'}
+                            </Button>
+                        )}
+                        {fileOnly && download.filePath && !download.hash && isCompleted && (
+                            <Button
+                                onClick={() => handlePlayFileOnly(download.filePath!, download.name, download.title)}
+                                disabled={isPendingVerification}
+                                className='gap-1.5 bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-500'
+                            >
+                                <BsPlayFill />
+                                Watch now
+                            </Button>
+                        )}
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    // Single items, and season packs / collections grouped in a folder that can be collapsed
+    const renderGroups = (items: CombinedDownload[], isCompleted: boolean) => groupDownloads(items).map((group) => {
+        if (group.kind === 'item') return renderDownloadItem(group.item, isCompleted);
+        const open = searchQuery.trim() ? true : openCollections[group.name] !== false;
+        return (
+            <div key={`collection-${group.name}`} className='flex flex-col gap-2'>
+                <button
+                    type='button'
+                    onClick={() => setOpenCollections((current) => ({ ...current, [group.name]: !open }))}
+                    className='flex w-full cursor-pointer items-center gap-2 rounded-md border border-stone-700/60 bg-stone-900 px-3 py-2 text-left text-stone-200 hover:bg-stone-800'
+                >
+                    <BiChevronDown className={`shrink-0 text-2xl transition-transform ${open ? '' : '-rotate-90'}`} />
+                    <BiFolder className='shrink-0 text-xl text-stone-400' />
+                    <span className='min-w-0 flex-1 truncate font-medium'>{folderLabel(group.name)}</span>
+                    <span className='shrink-0 rounded-full bg-stone-700 px-2 py-0.5 text-xs text-stone-300'>{group.items.length}</span>
+                </button>
+                {open && (
+                    <div className='ml-3 flex flex-col gap-2 border-l border-stone-700 pl-3'>
+                        {group.items.map((item) => renderDownloadItem(item, isCompleted))}
+                    </div>
+                )}
+            </div>
+        );
+    });
+
+    // Header summary: how many are downloading right now, and how fast in total
+    const activeStatuses = downloadsStatus.filter((status) => !status.done && !status.paused && !status.queued);
+    const totalSpeed = activeStatuses.reduce((sum, status) => sum + (status.speed || 0), 0);
+    const hasAnyDownloads = uncompletedDownloads.length > 0 || completedDownloads.length > 0;
+    const hasResults = filteredUncompletedDownloads.length > 0 || filteredCompletedDownloads.length > 0;
+
+    const sectionHeader = (title: string, count: number, extra?: React.ReactNode) => (
+        <div className='flex items-center gap-2'>
+            <h2 className='text-lg font-semibold text-stone-200'>{title}</h2>
+            <span className='rounded-full bg-stone-800 px-2 py-0.5 text-xs text-stone-400'>{count}</span>
+            {extra}
+        </div>
+    );
+
   return (
     <Page>
         <Container id='downloadsPage' className='grow'>
@@ -937,617 +1158,73 @@ const DownloadsPage = () => {
 
             <BackToTop isVisible={isBackToTopBtnVisible} />
 
-            {/* Search Bar */}
-            <form
-                onSubmit={(ev: FormEvent<HTMLFormElement>) => {
-                    ev.preventDefault();
-                }}
-                className='flex items-center w-full md:w-fit justify-end mb-4'
-            >
-                <input
-                    type="search"
-                    id='downloadsSearchInput'
-                    autoComplete='off'
-                    placeholder='Search downloads...'
-                    className='text-black text-sm font-semibold px-1 py-1 placeholder:opacity-75 outline-none rounded-l-sm bg-white w-full md:w-[200px] md:focus:w-[320px] lg:w-[320px] lg:focus:w-[440px] transition-all duration-100'
-                    value={searchQuery}
-                    onChange={(ev: ChangeEvent<HTMLInputElement>) => setSearchQuery(ev.target.value)}
-                />
+            <div className='flex flex-col gap-6 lg:w-1/2 md:w-3/4 w-full'>
+                {hasAnyDownloads && (
+                    <div className='flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between'>
+                        <label className='relative flex w-full sm:w-72 items-center'>
+                            <BiSearch className='pointer-events-none absolute left-2.5 text-stone-400' />
+                            <input
+                                type="search"
+                                id='downloadsSearchInput'
+                                autoComplete='off'
+                                placeholder='Search downloads...'
+                                aria-label='Search downloads'
+                                className='w-full rounded-md border border-stone-700 bg-stone-900 py-1.5 pl-8 pr-2 text-sm text-white outline-none placeholder:text-stone-500 focus:border-blue-500'
+                                value={searchQuery}
+                                onChange={(ev: ChangeEvent<HTMLInputElement>) => setSearchQuery(ev.target.value)}
+                            />
+                        </label>
 
-                <Button
-                    type='submit'
-                    title='Search'
-                    disabled={!searchQuery.length}
-                    className={twMerge(`
-                        bg-gray-50
-                        hover:bg-blue-400
-                        hover:text-white
-                        border-stone-200
-                        text-stone-800
-                        p-1
-                        text-xl
-                        rounded-tl-none
-                        rounded-bl-none
-                        disabled:bg-gray-300
-                        disabled:hover:bg-gray-300
-                        disabled:hover:text-stone-500
-                        disabled:text-stone-500
-                    `)}
-                >
-                    <BiSearch />
-                </Button>
-            </form>
+                        <div className='flex items-center gap-2 text-xs text-stone-400'>
+                            {activeStatuses.length > 0 ? (
+                                <span className='flex items-center gap-1.5 rounded-full bg-blue-500/15 px-2.5 py-1 text-blue-300'>
+                                    <span className='h-1.5 w-1.5 animate-pulse rounded-full bg-blue-400' />
+                                    {activeStatuses.length} downloading · {formatBytesPerSecond(totalSpeed)}
+                                </span>
+                            ) : (
+                                <span className='rounded-full bg-stone-800 px-2.5 py-1'>No active downloads</span>
+                            )}
+                        </div>
+                    </div>
+                )}
 
-            <hr className='lg:w-1/2 md:w-3/4 w-full' />
-            {(filteredUncompletedDownloads.length > 0 || filteredCompletedDownloads.length > 0)
-                ?   <div className='flex flex-col gap-6 lg:w-1/2 md:w-3/4 w-full'>
-                        {/* Uncompleted Downloads Section */}
-                        {filteredUncompletedDownloads.length > 0 && (
-                            <div className='flex flex-col gap-3'>
-                                <h2 className='text-xl font-semibold text-stone-300'>In Progress ({filteredUncompletedDownloads.length})</h2>
-                                <div className='flex flex-col gap-2'>
-                                    {groupDownloads(filteredUncompletedDownloads).map((group) => {
-                                        // Render function for download item
-                                        const renderDownloadItem = (download: CombinedDownload, isCompleted: boolean) => {
-                                            const key = download.hash || `file-${download.name}`;
-                                            const hasHash = !!download.hash;
-                                            const fileOnly = download.isFileOnly;
-                                            
-                                            const cache = getDownloadsCache();
-                                            let cachedInfo: CachedDownloadInfo | null = null;
-                                            
-                                            if (download.hash) {
-                                                cachedInfo = cache[download.hash.toLowerCase()];
-                                            }
-                                            
-                                            if (!cachedInfo) {
-                                                for (const info of Object.values(cache) as CachedDownloadInfo[]) {
-                                                    if (download.name === info.title || 
-                                                        download.title === info.title || 
-                                                        download.name.includes(info.title) ||
-                                                        info.title.includes(download.name)) {
-                                                        cachedInfo = info;
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            
-                                            let fileProgress = 100;
-                                            if (cachedInfo) {
-                                                if (fileOnly && download.fileSize && cachedInfo.sizeBytes) {
-                                                    fileProgress = download.fileSize >= cachedInfo.sizeBytes ? 100 : (download.fileSize / cachedInfo.sizeBytes) * 100;
-                                                }
-                                            }
-                                            
-                                            const displayTitle = cachedInfo?.title || download.title || download.name;
-                                            let progress = hasHash ? bufferWidth(download.hash!) : fileProgress;
-                                            // Use cache progress if available (especially for completed downloads)
-                                            // This handles cases where download completes and is removed from active downloads
-                                            if (isCompleted) {
-                                                progress = 100;
-                                            } else if (hasHash && progress === 0 && cachedInfo?.progress !== undefined) {
-                                                progress = cachedInfo.progress * 100;
-                                            }
-                                            
-                                            const downloading = hasHash ? isDownloading(download.hash!) : false;
-                                            let paused = hasHash ? isPaused(download.hash!) : false;
-                                            if (hasHash && paused === false) {
-                                                const liveStatus = downloadsStatus.find(s => s.hash === download.hash);
-                                                if (!liveStatus && cachedInfo?.paused !== undefined) {
-                                                    paused = cachedInfo.paused;
-                                                }
-                                            }
-                                            let speed = hasHash ? downloadSpeed(download.hash!) : null;
-                                            if (hasHash && !speed && cachedInfo?.speed !== undefined && cachedInfo.speed > 0) {
-                                                speed = formatBytesPerSecond(cachedInfo.speed);
-                                            }
-                                            
-                                            // Get peers and time remaining from live status or cache
-                                            const liveStatusForInfo = hasHash ? downloadsStatus.find(s => s.hash === download.hash) : null;
-                                            const peers = liveStatusForInfo?.peers ?? cachedInfo?.peers ?? null;
-                                            const timeRemaining = liveStatusForInfo?.timeRemaining ?? cachedInfo?.timeRemaining ?? null;
-                                            const uploadSpeed = liveStatusForInfo?.uploadSpeed ?? 0;
-                                            const isQueued = Boolean(liveStatusForInfo?.queued);
-                                            const isSeeding = Boolean(isCompleted && hasHash && liveStatusForInfo && !paused);
+                {filteredUncompletedDownloads.length > 0 && (
+                    <section className='flex flex-col gap-3' aria-label='In progress'>
+                        {sectionHeader('In progress', filteredUncompletedDownloads.length)}
+                        <div className='flex flex-col gap-2'>
+                            {renderGroups(filteredUncompletedDownloads, false)}
+                        </div>
+                    </section>
+                )}
 
-                                            const isPendingVerification = download.isPendingVerification === true;
-                                            const posterUrl = cachedInfo?.poster || download.poster;
+                {filteredCompletedDownloads.length > 0 && (
+                    <section className='flex flex-col gap-3' aria-label='Completed'>
+                        {sectionHeader('Completed', filteredCompletedDownloads.length)}
+                        <div className='flex flex-col gap-2'>
+                            {renderGroups(filteredCompletedDownloads, true)}
+                        </div>
+                    </section>
+                )}
 
-                                            return (
-                                                <div 
-                                                    key={key} 
-                                                    className={twMerge(
-                                                        'flex gap-4 w-full bg-stone-800 rounded-sm p-4 transition-opacity duration-200',
-                                                        (posterUrl || isPendingVerification) ? 'relative' : '',
-                                                        isPendingVerification 
-                                                            ? 'opacity-50 pointer-events-none' 
-                                                            : 'opacity-80 hover:opacity-100 hover:bg-zinc-800'
-                                                    )}
-                                                >
-                                                    {/* Loading overlay when pending verification */}
-                                                    {isPendingVerification && (
-                                                        <div className='absolute inset-0 flex flex-col items-center justify-center z-10 bg-stone-900/80 rounded-sm'>
-                                                            <LoadingIcon size={30} className='!opacity-100' />
-                                                            <p className='text-sm text-white font-medium mt-2 opacity-100'>Loading...</p>
-                                                        </div>
-                                                    )}
-                                                    
-                                                    {/* Poster Image */}
-                                                    {posterUrl && (
-                                                        <div className='flex-shrink-0'>
-                                                            <img
-                                                                src={posterUrl}
-                                                                alt={displayTitle}
-                                                                className='aspect-[2/3] w-[100px] md:w-[150px] object-cover rounded-sm'
-                                                            />
-                                                        </div>
-                                                    )}
-                                                    
-                                                    {/* Download Info */}
-                                                    <div className='flex flex-col gap-1 flex-1 min-w-0'>
-                                                    <div className='flex w-full min-w-0 items-start gap-2'>
-                                                        <p className='min-w-0 flex-1 line-clamp-2 break-words text-lg font-medium text-stone-300'>
-                                                            {displayTitle}
-                                                        </p>
-                                                        
-                                                        <div className='flex shrink-0 gap-1 items-start'>
-                                                            {isCompleted
-                                                                ?   <Button className='aspect-square cursor-default text-green-400 hover:text-green-400 hover:bg-stone-700' title='Download complete'><MdFileDownloadDone /></Button>
-                                                                :   <>
-                                                                        {paused
-                                                                            ?   <Button
-                                                                                    className='aspect-square hover:bg-stone-600'
-                                                                                    title='Resume download'
-                                                                                    onClick={() => download.hash && resumeDownloadHandler(download.hash)}
-                                                                                    disabled={isPendingVerification}
-                                                                                >
-                                                                                    <BsPlay />
-                                                                                </Button>
-                                                                            :   <Button
-                                                                                    className='aspect-square hover:bg-stone-600'
-                                                                                    title='Pause download'
-                                                                                    onClick={() => download.hash && pauseDownloadHandler(download.hash)}
-                                                                                    disabled={isPendingVerification}
-                                                                                >
-                                                                                    <BsPause />
-                                                                                </Button>
-                                                                        }
-                                                                    </>
-                                                            }
-                                                            <Button
-                                                                className='aspect-square hover:bg-stone-600'
-                                                                title='Clear download'
-                                                                onClick={() => {
-                                                                    if (hasHash && download.hash) {
-                                                                        clearTorrentHandler(download.hash, `${settings.downloadsFolderPath}/${download.name}`);
-                                                                    } else {
-                                                                        handleDeleteFileOnly(download.name, displayTitle);
-                                                                    }
-                                                                }}
-                                                                disabled={isPendingVerification}
-                                                            >
-                                                                <BsTrash />
-                                                            </Button>
-                                                        </div>
-                                                    </div>
-                                                    {!collectionKey(download.name) && (
-                                                        <p className='truncate text-sm font-light italic text-stone-500'>{download.name}</p>
-                                                    )}
-                                                    {fileOnly && download.fileSize && (
-                                                        <p className='text-xs font-light italic text-stone-400'>
-                                                            File size: {formatBytes(download.fileSize)}
-                                                            {cachedInfo?.sizeBytes && (
-                                                                <span> / {formatBytes(cachedInfo.sizeBytes)}</span>
-                                                            )}
-                                                        </p>
-                                                    )}
-
-                                                    {(hasHash || (fileOnly && !isCompleted)) && (
-                                                        <div className='w-full flex flex-col gap-0.5'>
-                                                            <div className='relative w-full bg-stone-900 h-1'>
-                                                                <div
-                                                                    className={twMerge(`absolute left-0 top-0 h-1 transition-colors duration-150 ${isCompleted ? 'bg-green-400' : paused ? 'bg-blue-300' : 'bg-blue-500'}`)}
-                                                                    style={{
-                                                                        width: `${Math.min(progress, 100)}%`,
-                                                                        willChange: 'width',
-                                                                    }}
-                                                                />
-                                                            </div>
-                                                            <p className='text-xs italic text-stone-200 font-light flex justify-between'>
-                                                                <span>
-                                                                    {!isCompleted
-                                                                        ? `In progress (${progress.toFixed(0)}%)`
-                                                                        : 'Completed'
-                                                                    }
-                                                                </span>
-                                                                {downloading && speed ? <span>{speed}</span> : !isCompleted && paused && <span>{isQueued ? 'Queued' : 'Paused'}</span>}
-                                                                {isSeeding && <span>Seeding {uploadSpeed ? formatBytesPerSecond(uploadSpeed) : ''}</span>}
-                                                            </p>
-                                                            {/* Show peers and time remaining when downloading (not paused) */}
-                                                            {!isCompleted && downloading && !paused && hasHash && (
-                                                                <div className='flex flex-col gap-0.5 text-xs font-light text-stone-400'>
-                                                                    {peers !== null && (
-                                                                        <p>Active peers: {peers}</p>
-                                                                    )}
-                                                                    {timeRemaining !== null && timeRemaining > 0 && (
-                                                                        <p>Time remaining: {msToReadableTime(timeRemaining)}</p>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                            {isSeeding && hasHash && (
-                                                                <Button
-                                                                    onClick={() => {
-                                                                        if (!download.hash) return;
-                                                                        const hash = download.hash;
-                                                                        stopSeeding(hash);
-                                                                        setDownloadsStatus((prev) => prev.map((status) => (
-                                                                            status.hash === hash ? { ...status, paused: true, uploadSpeed: 0 } : status
-                                                                        )));
-                                                                    }}
-                                                                    className='w-fit text-xs bg-stone-700 mt-1'
-                                                                >
-                                                                    Stop seeding
-                                                                </Button>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                    {fileOnly && isCompleted && (
-                                                        <p className='text-xs italic text-stone-400 font-light'>Completed (file only)</p>
-                                                    )}
-
-                                                    {/* Buttons - positioned at bottom right when poster exists, otherwise normal flow */}
-                                                    <div className={twMerge(
-                                                        'flex gap-2 pt-2',
-                                                        posterUrl 
-                                                            ? 'absolute bottom-4 right-4' 
-                                                            : 'w-full justify-end'
-                                                    )}>
-                                                        <Button 
-                                                            onClick={() => window.electronAPI.openFolder(`${settings.downloadsFolderPath}/${download.name}`)} 
-                                                            className='gap-1.5 text-stone-400 hover:text-stone-200 bg-transparent hover:bg-stone-700 text-sm'
-                                                            disabled={isPendingVerification}
-                                                        >
-                                                            <BiFolderOpen />
-                                                            Open folder
-                                                        </Button>
-                                                        {hasHash && download.hash && (
-                                                            <Button 
-                                                                onClick={() => handlePlay(download.slug, download.hash, download.title, '', download.filePath, download.name)} 
-                                                                className='gap-1.5 text-blue-500 hover:text-blue-400 font-medium text-sm'
-                                                                disabled={!download.slug || isPendingVerification}
-                                                                title={!download.slug ? 'Slug not available yet' : (isCompleted ? 'Watch now' : 'Continue stream')}
-                                                            >
-                                                                <BsPlayFill />
-                                                                {isCompleted ? 'Watch now' : 'Continue stream'}
-                                                            </Button>
-                                                        )}
-                                                        {fileOnly && download.filePath && !download.hash && isCompleted && (
-                                                            <Button 
-                                                                onClick={() => handlePlayFileOnly(download.filePath!, download.name, download.title)} 
-                                                                className='gap-1.5 text-blue-500 hover:text-blue-400 font-medium text-sm'
-                                                                disabled={isPendingVerification}
-                                                            >
-                                                                <BsPlayFill />
-                                                                Watch now
-                                                            </Button>
-                                                        )}
-                                                    </div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        };
-
-                                        const cards = (group.kind === 'folder' ? group.items : [group.item]).map((item) => renderDownloadItem(item, false));
-                                        if (group.kind === 'item') return cards[0];
-                                        const open = searchQuery.trim() ? true : openCollections[group.name] !== false;
-                                        return (
-                                            <div key={`collection-${group.name}`} className='flex flex-col gap-2'>
-                                                <button
-                                                    type='button'
-                                                    onClick={() => setOpenCollections((current) => ({ ...current, [group.name]: !open }))}
-                                                    className='flex w-full cursor-pointer items-center gap-2 rounded-sm bg-stone-900 px-3 py-2 text-left text-stone-200 hover:bg-stone-700'
-                                                >
-                                                    <BiChevronDown className={`shrink-0 text-2xl transition-transform ${open ? '' : '-rotate-90'}`} />
-                                                    <BiFolder className='shrink-0 text-xl text-stone-400' />
-                                                    <span className='min-w-0 flex-1 truncate font-medium'>{folderLabel(group.name)}</span>
-                                                    <span className='shrink-0 text-xs text-stone-400'>{group.items.length}</span>
-                                                </button>
-                                                {open && (
-                                                    <div className='ml-3 flex flex-col gap-2 border-l border-stone-700 pl-3'>
-                                                        {cards}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Completed Downloads Section */}
-                        {filteredCompletedDownloads.length > 0 && (
-                            <div className='flex flex-col gap-3'>
-                                <h2 className='text-xl font-semibold text-stone-300'>Completed ({filteredCompletedDownloads.length})</h2>
-                                <div className='flex flex-col gap-2'>
-                                    {groupDownloads(filteredCompletedDownloads).map((group) => {
-                                        // Render function for download item
-                                        const renderDownloadItem = (download: CombinedDownload, isCompleted: boolean) => {
-                                            const key = download.hash || `file-${download.name}`;
-                                            const hasHash = !!download.hash;
-                                            const fileOnly = download.isFileOnly;
-                                            
-                                            const cache = getDownloadsCache();
-                                            let cachedInfo: CachedDownloadInfo | null = null;
-                                            
-                                            if (download.hash) {
-                                                cachedInfo = cache[download.hash.toLowerCase()];
-                                            }
-                                            
-                                            if (!cachedInfo) {
-                                                for (const info of Object.values(cache) as CachedDownloadInfo[]) {
-                                                    if (download.name === info.title || 
-                                                        download.title === info.title || 
-                                                        download.name.includes(info.title) ||
-                                                        info.title.includes(download.name)) {
-                                                        cachedInfo = info;
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            
-                                            let fileProgress = 100;
-                                            if (cachedInfo) {
-                                                if (fileOnly && download.fileSize && cachedInfo.sizeBytes) {
-                                                    fileProgress = download.fileSize >= cachedInfo.sizeBytes ? 100 : (download.fileSize / cachedInfo.sizeBytes) * 100;
-                                                }
-                                            }
-                                            
-                                            const displayTitle = cachedInfo?.title || download.title || download.name;
-                                            let progress = hasHash ? bufferWidth(download.hash!) : fileProgress;
-                                            // Use cache progress if available (especially for completed downloads)
-                                            // This handles cases where download completes and is removed from active downloads
-                                            if (isCompleted) {
-                                                progress = 100;
-                                            } else if (hasHash && progress === 0 && cachedInfo?.progress !== undefined) {
-                                                progress = cachedInfo.progress * 100;
-                                            }
-                                            
-                                            const downloading = hasHash ? isDownloading(download.hash!) : false;
-                                            let paused = hasHash ? isPaused(download.hash!) : false;
-                                            if (hasHash && paused === false) {
-                                                const liveStatus = downloadsStatus.find(s => s.hash === download.hash);
-                                                if (!liveStatus && cachedInfo?.paused !== undefined) {
-                                                    paused = cachedInfo.paused;
-                                                }
-                                            }
-                                            let speed = hasHash ? downloadSpeed(download.hash!) : null;
-                                            if (hasHash && !speed && cachedInfo?.speed !== undefined && cachedInfo.speed > 0) {
-                                                speed = formatBytesPerSecond(cachedInfo.speed);
-                                            }
-                                            
-                                            // Get peers and time remaining from live status or cache
-                                            const liveStatusForInfo = hasHash ? downloadsStatus.find(s => s.hash === download.hash) : null;
-                                            const peers = liveStatusForInfo?.peers ?? cachedInfo?.peers ?? null;
-                                            const timeRemaining = liveStatusForInfo?.timeRemaining ?? cachedInfo?.timeRemaining ?? null;
-                                            const uploadSpeed = liveStatusForInfo?.uploadSpeed ?? 0;
-                                            const isQueued = Boolean(liveStatusForInfo?.queued);
-                                            const isSeeding = Boolean(isCompleted && hasHash && liveStatusForInfo && !paused);
-
-                                            const isPendingVerification = download.isPendingVerification === true;
-                                            const posterUrl = cachedInfo?.poster || download.poster;
-
-                                            return (
-                                                <div 
-                                                    key={key} 
-                                                    className={twMerge(
-                                                        'flex gap-4 w-full bg-stone-800 rounded-sm p-4 transition-opacity duration-200',
-                                                        (posterUrl || isPendingVerification) ? 'relative' : '',
-                                                        isPendingVerification 
-                                                            ? 'opacity-50 pointer-events-none' 
-                                                            : 'opacity-80 hover:opacity-100 hover:bg-zinc-800'
-                                                    )}
-                                                >
-                                                    {/* Loading overlay when pending verification */}
-                                                    {isPendingVerification && (
-                                                        <div className='absolute inset-0 flex flex-col items-center justify-center z-10 bg-stone-900/80 rounded-sm'>
-                                                            <LoadingIcon size={30} className='!opacity-100' />
-                                                            <p className='text-sm text-white font-medium mt-2 opacity-100'>Loading...</p>
-                                                        </div>
-                                                    )}
-                                                    
-                                                    {/* Poster Image */}
-                                                    {posterUrl && (
-                                                        <div className='flex-shrink-0'>
-                                                            <img
-                                                                src={posterUrl}
-                                                                alt={displayTitle}
-                                                                className='aspect-[2/3] w-[100px] md:w-[150px] object-cover rounded-sm'
-                                                            />
-                                                        </div>
-                                                    )}
-                                                    
-                                                    {/* Download Info */}
-                                                    <div className='flex flex-col gap-1 flex-1 min-w-0'>
-                                                    <div className='flex w-full min-w-0 items-start gap-2'>
-                                                        <p className='min-w-0 flex-1 line-clamp-2 break-words text-lg font-medium text-stone-300'>
-                                                            {displayTitle}
-                                                        </p>
-                                                        
-                                                        <div className='flex shrink-0 gap-1 items-start'>
-                                                            {isCompleted
-                                                                ?   <Button className='aspect-square cursor-default text-green-400 hover:text-green-400 hover:bg-stone-700' title='Download complete'><MdFileDownloadDone /></Button>
-                                                                :   <>
-                                                                        {paused
-                                                                            ?   <Button
-                                                                                    className='aspect-square hover:bg-stone-600'
-                                                                                    title='Resume download'
-                                                                                    onClick={() => download.hash && resumeDownloadHandler(download.hash)}
-                                                                                    disabled={isPendingVerification}
-                                                                                >
-                                                                                    <BsPlay />
-                                                                                </Button>
-                                                                            :   <Button
-                                                                                    className='aspect-square hover:bg-stone-600'
-                                                                                    title='Pause download'
-                                                                                    onClick={() => download.hash && pauseDownloadHandler(download.hash)}
-                                                                                    disabled={isPendingVerification}
-                                                                                >
-                                                                                    <BsPause />
-                                                                                </Button>
-                                                                        }
-                                                                    </>
-                                                            }
-                                                            <Button
-                                                                className='aspect-square hover:bg-stone-600'
-                                                                title='Clear download'
-                                                                onClick={() => {
-                                                                    if (hasHash && download.hash) {
-                                                                        clearTorrentHandler(download.hash, `${settings.downloadsFolderPath}/${download.name}`);
-                                                                    } else {
-                                                                        handleDeleteFileOnly(download.name, displayTitle);
-                                                                    }
-                                                                }}
-                                                                disabled={isPendingVerification}
-                                                            >
-                                                                <BsTrash />
-                                                            </Button>
-                                                        </div>
-                                                    </div>
-                                                    {!collectionKey(download.name) && (
-                                                        <p className='truncate text-sm font-light italic text-stone-500'>{download.name}</p>
-                                                    )}
-                                                    {fileOnly && download.fileSize && (
-                                                        <p className='text-xs font-light italic text-stone-400'>
-                                                            File size: {formatBytes(download.fileSize)}
-                                                            {cachedInfo?.sizeBytes && (
-                                                                <span> / {formatBytes(cachedInfo.sizeBytes)}</span>
-                                                            )}
-                                                        </p>
-                                                    )}
-
-                                                    {(hasHash || (fileOnly && !isCompleted)) && (
-                                                        <div className='w-full flex flex-col gap-0.5'>
-                                                            <div className='relative w-full bg-stone-900 h-1'>
-                                                                <div
-                                                                    className={twMerge(`absolute left-0 top-0 h-1 transition-colors duration-150 ${isCompleted ? 'bg-green-400' : paused ? 'bg-blue-300' : 'bg-blue-500'}`)}
-                                                                    style={{
-                                                                        width: `${Math.min(progress, 100)}%`,
-                                                                        willChange: 'width',
-                                                                    }}
-                                                                />
-                                                            </div>
-                                                            <p className='text-xs italic text-stone-200 font-light flex justify-between'>
-                                                                <span>
-                                                                    {!isCompleted
-                                                                        ? `In progress (${progress.toFixed(0)}%)`
-                                                                        : 'Completed'
-                                                                    }
-                                                                </span>
-                                                                {downloading && speed ? <span>{speed}</span> : !isCompleted && paused && <span>{isQueued ? 'Queued' : 'Paused'}</span>}
-                                                                {isSeeding && <span>Seeding {uploadSpeed ? formatBytesPerSecond(uploadSpeed) : ''}</span>}
-                                                            </p>
-                                                            {/* Show peers and time remaining when downloading (not paused) */}
-                                                            {!isCompleted && downloading && !paused && hasHash && (
-                                                                <div className='flex flex-col gap-0.5 text-xs font-light text-stone-400'>
-                                                                    {peers !== null && (
-                                                                        <p>Active peers: {peers}</p>
-                                                                    )}
-                                                                    {timeRemaining !== null && timeRemaining > 0 && (
-                                                                        <p>Time remaining: {msToReadableTime(timeRemaining)}</p>
-                                                                    )}
-                                                                </div>
-                                                            )}
-                                                            {isSeeding && hasHash && (
-                                                                <Button
-                                                                    onClick={() => {
-                                                                        if (!download.hash) return;
-                                                                        const hash = download.hash;
-                                                                        stopSeeding(hash);
-                                                                        setDownloadsStatus((prev) => prev.map((status) => (
-                                                                            status.hash === hash ? { ...status, paused: true, uploadSpeed: 0 } : status
-                                                                        )));
-                                                                    }}
-                                                                    className='w-fit text-xs bg-stone-700 mt-1'
-                                                                >
-                                                                    Stop seeding
-                                                                </Button>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                    {fileOnly && isCompleted && (
-                                                        <p className='text-xs italic text-stone-400 font-light'>Completed (file only)</p>
-                                                    )}
-
-                                                    {/* Buttons - positioned at bottom right when poster exists, otherwise normal flow */}
-                                                    <div className={twMerge(
-                                                        'flex gap-2 pt-2',
-                                                        posterUrl 
-                                                            ? 'absolute bottom-4 right-4' 
-                                                            : 'w-full justify-end'
-                                                    )}>
-                                                        <Button 
-                                                            onClick={() => window.electronAPI.openFolder(`${settings.downloadsFolderPath}/${download.name}`)} 
-                                                            className='gap-1.5 text-stone-400 hover:text-stone-200 bg-transparent hover:bg-stone-700 text-sm'
-                                                            disabled={isPendingVerification}
-                                                        >
-                                                            <BiFolderOpen />
-                                                            Open folder
-                                                        </Button>
-                                                        {hasHash && download.hash && (
-                                                            <Button 
-                                                                onClick={() => handlePlay(download.slug, download.hash, download.title, '', download.filePath, download.name)} 
-                                                                className='gap-1.5 text-blue-500 hover:text-blue-400 font-medium text-sm'
-                                                                disabled={!download.slug || isPendingVerification}
-                                                                title={!download.slug ? 'Slug not available yet' : (isCompleted ? 'Watch now' : 'Continue stream')}
-                                                            >
-                                                                <BsPlayFill />
-                                                                {isCompleted ? 'Watch now' : 'Continue stream'}
-                                                            </Button>
-                                                        )}
-                                                        {fileOnly && download.filePath && !download.hash && isCompleted && (
-                                                            <Button 
-                                                                onClick={() => handlePlayFileOnly(download.filePath!, download.name, download.title)} 
-                                                                className='gap-1.5 text-blue-500 hover:text-blue-400 font-medium text-sm'
-                                                                disabled={isPendingVerification}
-                                                            >
-                                                                <BsPlayFill />
-                                                                Watch now
-                                                            </Button>
-                                                        )}
-                                                    </div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        };
-
-                                        const cards = (group.kind === 'folder' ? group.items : [group.item]).map((item) => renderDownloadItem(item, true));
-                                        if (group.kind === 'item') return cards[0];
-                                        const open = searchQuery.trim() ? true : openCollections[group.name] !== false;
-                                        return (
-                                            <div key={`collection-${group.name}`} className='flex flex-col gap-2'>
-                                                <button
-                                                    type='button'
-                                                    onClick={() => setOpenCollections((current) => ({ ...current, [group.name]: !open }))}
-                                                    className='flex w-full cursor-pointer items-center gap-2 rounded-sm bg-stone-900 px-3 py-2 text-left text-stone-200 hover:bg-stone-700'
-                                                >
-                                                    <BiChevronDown className={`shrink-0 text-2xl transition-transform ${open ? '' : '-rotate-90'}`} />
-                                                    <BiFolder className='shrink-0 text-xl text-stone-400' />
-                                                    <span className='min-w-0 flex-1 truncate font-medium'>{folderLabel(group.name)}</span>
-                                                    <span className='shrink-0 text-xs text-stone-400'>{group.items.length}</span>
-                                                </button>
-                                                {open && (
-                                                    <div className='ml-3 flex flex-col gap-2 border-l border-stone-700 pl-3'>
-                                                        {cards}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
+                {!hasResults && (
+                    <div className='flex flex-col items-center gap-2 rounded-md border border-dashed border-stone-700 py-12 text-center'>
+                        <BsDownload className='text-3xl text-stone-600' />
+                        {hasAnyDownloads ? (
+                            <>
+                                <p className='font-medium text-stone-300'>No downloads match "{searchQuery.trim()}"</p>
+                                <Button onClick={() => setSearchQuery('')} className='bg-transparent text-sm text-blue-500 hover:bg-stone-800 hover:text-blue-400'>
+                                    Clear search
+                                </Button>
+                            </>
+                        ) : (
+                            <>
+                                <p className='font-medium text-stone-300'>No downloads yet</p>
+                                <p className='text-sm text-stone-500'>Movies you download appear here, so you can watch them anytime.</p>
+                            </>
                         )}
                     </div>
-                : <p className='text-stone-600 font-semibold italic'>No downloads</p>}
+                )}
+            </div>
         </Container>
     </Page>
   )
