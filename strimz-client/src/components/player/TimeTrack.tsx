@@ -1,5 +1,6 @@
 import { formatTime } from '@/utils/formatTime';
 import React, { RefObject, useEffect, useRef, useState } from 'react';
+import { releaseVideo } from '@/utils/media';
 
 interface TimeTrackProps {
     ref: RefObject<HTMLVideoElement>;
@@ -62,6 +63,14 @@ const TimeTrack = ({
         const url = grabFrame(video, canvasRef.current);
         if (url) framesRef.current.set(bucket, url);
     }, [currentTime, videoRef]);
+
+    // The preview only exists while hovering: stop its download when it goes (see releaseVideo)
+    const isPreviewShown = hoverTime !== null && filePreview;
+    useEffect(() => {
+        if (!isPreviewShown) return;
+        const preview = previewRef.current;
+        return () => releaseVideo(preview);
+    }, [isPreviewShown]);
 
     useEffect(() => {
         const preview = previewRef.current;

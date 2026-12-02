@@ -2,6 +2,7 @@ import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { selectSocket } from '@/store/socket/socket.selectors';
 import { Cue, DownloadProgressData, Torrent } from '@/utils/types';
 import React, { RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { releaseVideo } from '@/utils/media';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import Page from '../Page';
@@ -541,6 +542,24 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
             search: location.search,
         });
     }, [hash, location.pathname, location.search]);
+
+    // The hidden video that loads the start of the movie while the waiting screen shows
+    const preloadVideoRef = useRef<HTMLVideoElement>(null);
+
+    // Each video stops downloading once it leaves the page (see releaseVideo): the preload when
+    // the movie is ready or the source changes, the player's video when the player closes.
+    // Captured when set up: by the time a cleanup runs, React has already cleared the refs.
+    useEffect(() => {
+        if (isReadyToPlay) return;
+        const preload = preloadVideoRef.current;
+        return () => releaseVideo(preload);
+    }, [isReadyToPlay, src]);
+
+    useEffect(() => {
+        if (!isReadyToPlay) return;
+        const video = videoRef.current;
+        return () => releaseVideo(video);
+    }, [isReadyToPlay]);
 
     useEffect(() => {
         setPlaybackSrc(src || '');
@@ -1223,6 +1242,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                                 muted
                                 playsInline
                                 preload='auto'
+                                ref={preloadVideoRef}
                                 src={src || undefined}
                                 onCanPlay={() => setIsReadyToPlay(true)}
                                 onError={() => setPlaybackError('This file could not be played.')}
