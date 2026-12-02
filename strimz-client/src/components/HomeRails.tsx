@@ -161,7 +161,9 @@ export const ContinueWatching = () => {
         <section className='relative z-0 mb-4 w-full min-w-0 overflow-hidden rounded-md bg-stone-950' aria-label='Continue watching'>
             <div className='relative py-3'>
                 <h2 className='px-2 mb-2 text-xl font-semibold text-white'>Continue watching</h2>
-                <div className='flex gap-3 overflow-x-auto px-2 py-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden'>
+                {/* items-start: the row would otherwise stretch every card to the tallest one,
+                    and a button centers its content vertically, shifting cards with short titles */}
+                <div className='flex items-start gap-3 overflow-x-auto px-2 py-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden'>
                     {items.map((item) => {
                         const progress = item.duration > 0 ? Math.min(100, (item.position / item.duration) * 100) : 0;
                         const isEpisode = item.kind === 'episode';
@@ -175,7 +177,7 @@ export const ContinueWatching = () => {
                                 type='button'
                                 onClick={() => resumeItem(item, dispatch, navigate)}
                                 title={`Continue ${displayTitle}`}
-                                className={`group shrink-0 cursor-pointer text-left ${isEpisode ? 'w-[220px] sm:w-[260px]' : 'w-[120px] sm:w-[140px] md:w-[160px]'}`}
+                                className={`group flex shrink-0 cursor-pointer flex-col justify-start text-left ${isEpisode ? 'w-[220px] sm:w-[260px]' : 'w-[120px] sm:w-[140px] md:w-[160px]'}`}
                             >
                                 <span className={`relative block overflow-hidden rounded-sm bg-stone-800 ${isEpisode ? 'aspect-video' : 'aspect-[2/3]'}`}>
                                     {poster && (
@@ -192,7 +194,8 @@ export const ContinueWatching = () => {
                                         </span>
                                     )}
                                 </span>
-                                <span className='mt-1 block text-sm text-white line-clamp-2'>{displayTitle}</span>
+                                {/* Always two lines tall, so the time below lines up on every card */}
+                                <span className='mt-1 block min-h-10 text-sm leading-5 text-white line-clamp-2'>{displayTitle}</span>
                                 <span className='block text-xs text-stone-400'>
                                     {item.duration > 0
                                         ? `${formatTime(item.position)} / ${formatTime(item.duration)}`
