@@ -64,6 +64,8 @@ const resumeItem = (
             title: item.title,
         });
         if (item.poster) params.set('poster', item.poster);
+        // The player restores the subtitles that were on last time
+        params.set('resume', '1');
         if (item.kind === 'episode') {
             params.set('kind', 'episode');
             params.set('watchKey', item.key);
@@ -82,6 +84,7 @@ const resumeItem = (
         if (item.poster) params.set('poster', item.poster);
         // Movies keep their torrent hash so resuming from disk updates the same history entry
         if (item.hash && item.kind !== 'episode') params.set('downloadHash', item.hash.toLowerCase());
+        params.set('resume', '1');
         navigate(`/watch-file?${params.toString()}`);
     }
 };

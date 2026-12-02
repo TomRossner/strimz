@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   checkDiskSpace: async () => await ipcRenderer.invoke('check-disk-space'),
   detectSubtitlesLanguage: async (filePath) => await ipcRenderer.invoke('detect-subtitles-language', filePath),
   convertSRTtoVTT: async (srtFilePath, lang) => await ipcRenderer.invoke('convert-srt-to-vtt', srtFilePath, lang),
+  findSubtitleFile: async (savedPath, fileName, dirs) => await ipcRenderer.invoke('find-subtitle-file', savedPath, fileName, dirs),
 
   onCheckingForUpdate: (cb) => ipcRenderer.on('checking-for-update', cb),
   onUpdateAvailable: (cb) => ipcRenderer.on('update-available', cb),

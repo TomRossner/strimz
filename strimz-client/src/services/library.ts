@@ -7,6 +7,18 @@ const titleFromReleaseName = (name: string) => {
     return (yearMatch?.[1] || base.split('[')[0] || base).replace(/\s+/g, ' ').trim();
 };
 
+/** The subtitles that were on when the movie was last watched, restored when resuming it */
+export type WatchedSubtitle = {
+    /** Where the file was when it was used */
+    path: string;
+    /** Looked up by this name in the subtitles folder */
+    fileName: string;
+    lang?: string | null;
+    /** OpenSubtitles file ID; empty for a file chosen from the computer */
+    fileId?: string | null;
+    delay?: number;
+};
+
 export type WatchHistoryItem = {
     key: string;
     title: string;
@@ -21,6 +33,8 @@ export type WatchHistoryItem = {
     kind: 'movie' | 'episode';
     movie?: Movie | null;
     fileName?: string;
+    /** null: watched without subtitles (or they were removed) */
+    subtitle?: WatchedSubtitle | null;
 };
 
 export type CustomList = {
@@ -93,6 +107,7 @@ const fillFromAlias = (base: WatchHistoryItem, alias: WatchHistoryItem): WatchHi
         duration: base.duration > 0 ? base.duration : (alias.duration || 0),
         hash: base.hash || (compatibleSource ? alias.hash : undefined),
         fileName: base.fileName || (compatibleSource ? alias.fileName : undefined),
+        subtitle: base.subtitle !== undefined ? base.subtitle : alias.subtitle,
     };
 };
 
@@ -157,6 +172,8 @@ export const recordWatchProgress = (item: Omit<WatchHistoryItem, 'updatedAt' | '
         ...item,
         poster: item.poster || previous?.poster || '',
         fileName: item.fileName || previous?.fileName,
+        // Left out (undefined) keeps the saved subtitles; null clears them
+        subtitle: item.subtitle !== undefined ? item.subtitle : previous?.subtitle,
         hash: item.hash || previous?.hash,
         slug: item.slug || previous?.slug,
         movie: item.movie ?? previous?.movie,
@@ -175,6 +192,23 @@ export const recordWatchProgress = (item: Omit<WatchHistoryItem, 'updatedAt' | '
         history: [merged, ...without].slice(0, 200),
     };
     persist();
+};
+
+/**
+ * The history entry of what is playing: by its key, else by torrent hash or file path, since the
+ * same movie can be saved under another key (streamed before, now played from disk).
+ */
+export const findHistoryEntry = ({ key, hash, fileName }: { key?: string; hash?: string | null; fileName?: string }) => {
+    const history = snapshot.history;
+    const byKey = key ? history.find((entry) => entry.key === key) : undefined;
+    if (byKey) return byKey;
+    const hashLower = hash?.trim().toLowerCase();
+    if (hashLower) {
+        const byHash = history.find((entry) => entry.kind === 'movie' && hashOf(entry) === hashLower);
+        if (byHash) return byHash;
+    }
+    const file = normalizePath(fileName);
+    return file ? history.find((entry) => normalizePath(entry.fileName) === file) : undefined;
 };
 
 export const markWatched = (key: string) => {

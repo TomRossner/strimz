@@ -94,6 +94,26 @@ export function attachIPCHandlers(isDev, updateState) {
     }
   });
 
+  // Finds a subtitle file used before: by its name in the subtitles folder(s), then at the
+  // path it was used from. Returns the path found, or null.
+  ipcMain.handle('find-subtitle-file', async (event, savedPath, fileName, dirs = []) => {
+    const name = fileName || (savedPath ? path.basename(savedPath) : '');
+    const candidates = [
+      ...(name ? dirs.filter(Boolean).map((dir) => path.join(dir, name)) : []),
+      ...(savedPath ? [savedPath] : []),
+    ];
+
+    for (const candidate of candidates) {
+      try {
+        const stats = await fsPromises.stat(candidate);
+        if (stats.isFile() && stats.size > 0) return candidate;
+      } catch {
+        // Not there: try the next location
+      }
+    }
+    return null;
+  });
+
   ipcMain.handle('get-downloads-folder-path', () => {
     return store.get('downloadsFolderPath');
   });

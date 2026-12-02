@@ -27,7 +27,10 @@ import { openModal } from '@/store/modals/modals.slice';
 import { updatePlaybackPosition, getPlaybackPosition, lookupSavedPoster } from '@/utils/downloadsCache';
 import { getPlayerPrefs, savePlayerPrefs, subscribePlayerPrefs } from '@/services/playerPrefs';
 import { leavePictureInPicture, setPipActive } from '@/services/pip';
-import { getLibrarySnapshot, isMostlyWatched, markWatched, recordWatchProgress } from '@/services/library';
+import { findHistoryEntry, getLibrarySnapshot, isMostlyWatched, markWatched, recordWatchProgress, WatchedSubtitle } from '@/services/library';
+import { selectSettings } from '@/store/settings/settings.selectors';
+import { getDefaultSubtitlesPath } from '@/services/subtitles';
+import { RxCross2 } from 'react-icons/rx';
 import { parseVTTToCues } from '@/utils/subtitles';
 import PlayNextOverlay from './PlayNextOverlay';
 import { getMovieSuggestions } from '@/services/suggestions';
@@ -205,6 +208,25 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         return () => cancelAnimationFrame(frame);
     }, [parsedSubtitles, renderSubtitles]);
 
+    // Subtitles in use, saved with the watch progress so resuming the movie brings them back
+    const isResume = searchParams.get('resume') === '1';
+    const settings = useAppSelector(selectSettings);
+    const activeSubtitlePath = useAppSelector(selectSubtitleFilePath);
+    const activeSubtitleLang = useAppSelector(selectSubtitleLang);
+    const activeSubtitleFileId = useAppSelector(selectSelectedSubtitleFileId);
+    const subtitleRecord = useMemo<WatchedSubtitle | null>(() => activeSubtitlePath ? {
+        path: activeSubtitlePath,
+        fileName: activeSubtitlePath.split(/[\\/]/).pop() || '',
+        lang: activeSubtitleLang,
+        fileId: activeSubtitleFileId,
+        delay: subtitleDelay,
+    } : null, [activeSubtitlePath, activeSubtitleLang, activeSubtitleFileId, subtitleDelay]);
+    const subtitleRecordRef = useRef(subtitleRecord);
+    subtitleRecordRef.current = subtitleRecord;
+    // Until the saved subtitles were restored (or found missing), progress saves keep them as they are
+    const subtitleRestoreDoneRef = useRef(false);
+    const [subtitleNotice, setSubtitleNotice] = useState<string | null>(null);
+
     const lastDurationRef = useRef(0);
     const throttledHandleTimeUpdate = useRef<((e: React.SyntheticEvent<HTMLVideoElement>) => void) | null>(null);
     const throttledSavePlaybackPosition = useRef<(((currentTime: number) => void) & { flush: () => void }) | null>(null);
@@ -252,6 +274,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                 kind: isEpisode ? 'episode' : 'movie',
                 movie: playingMovie,
                 fileName: filePath || undefined,
+                ...(subtitleRestoreDoneRef.current ? { subtitle: subtitleRecordRef.current } : {}),
             });
         }, 5000);
         throttledSavePlaybackPosition.current = saveProgress;
@@ -840,6 +863,71 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [playbackIdentity]);
 
+    // Resuming from Continue watching: bring back the subtitles file that was on last time.
+    // It is looked up in the subtitles folder (then where it was used from); if it's gone, say so.
+    // Runs after the effect above, which may reset the subtitle selection on mount.
+    useEffect(() => {
+        subtitleRestoreDoneRef.current = false;
+        setSubtitleNotice(null);
+        const saved = isResume
+            ? findHistoryEntry({ key: progressKey, hash: identityHash, fileName: filePath })?.subtitle
+            : null;
+        if (!saved?.path && !saved?.fileName) {
+            subtitleRestoreDoneRef.current = true;
+            return;
+        }
+
+        let cancelled = false;
+        const defaultDir = getDefaultSubtitlesPath(settings.downloadsFolderPath);
+        const subtitlesDir = settings.subtitlesFolderPath || defaultDir;
+        const dirs = [...new Set([subtitlesDir, defaultDir].filter(Boolean))];
+        const fileName = saved.fileName || saved.path.split(/[\\/]/).pop() || '';
+
+        window.electronAPI.findSubtitleFile(saved.path, fileName, dirs)
+            .then((found) => {
+                if (cancelled) return;
+                if (found) {
+                    dispatch(setSubtitleLang(saved.lang || null));
+                    dispatch(setSelectedSubtitleFileId(saved.fileId || null));
+                    dispatch(setSubtitleDelay(saved.delay ?? 0));
+                    dispatch(setSubtitleFilePath(found));
+                    dispatch(setIsSubtitlesEnabled(true));
+                } else {
+                    setSubtitleNotice(
+                        `The subtitles file used last time (${fileName}) wasn't found${subtitlesDir ? ` in ${subtitlesDir}` : ''}.`
+                    );
+                }
+            })
+            .catch((error) => {
+                if (cancelled) return;
+                console.error('Error looking for the saved subtitles file:', error);
+                setSubtitleNotice(`The subtitles file used last time (${fileName}) couldn't be loaded.`);
+            })
+            .finally(() => {
+                if (!cancelled) subtitleRestoreDoneRef.current = true;
+            });
+
+        return () => {
+            cancelled = true;
+        };
+        // Only when what is playing changes; the subtitle state itself is what this sets
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [progressKey, isResume, settings.subtitlesFolderPath, settings.downloadsFolderPath]);
+
+    // Save a change of subtitles (picked, removed, delay) without waiting for playback to save
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!subtitleRestoreDoneRef.current || !video || video.currentTime <= 0) return;
+        throttledSavePlaybackPosition.current?.(video.currentTime);
+    }, [subtitleRecord]);
+
+    // The notice stays a while once the video shows, then goes away by itself
+    useEffect(() => {
+        if (!subtitleNotice || !isReadyToPlay) return;
+        const timeout = setTimeout(() => setSubtitleNotice(null), 12000);
+        return () => clearTimeout(timeout);
+    }, [subtitleNotice, isReadyToPlay]);
+
     // NOTE: Cleanup effect removed - it was causing issues with React StrictMode double-invocation
     // The cleanup was running during development mode, clearing states right after they were set
     // Subtitle state cleanup is handled when the user actually quits the player (via BackButton or navigation)
@@ -869,6 +957,34 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             downloadInfo={downloadInfo}
                             videoDimensions={videoDimensions}
                         />
+
+                        {subtitleNotice && (
+                            <div
+                                role='status'
+                                className='absolute top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 max-w-[90%] px-3 py-2 rounded-md bg-stone-900/95 border border-amber-500/60 text-sm text-white shadow-lg select-none'
+                            >
+                                <span className='text-amber-300'>{subtitleNotice}</span>
+                                <button
+                                    type='button'
+                                    onClick={() => {
+                                        setSubtitleNotice(null);
+                                        setControlsVisible(true);
+                                        dispatch(openModal('subtitlesSelectorTab'));
+                                    }}
+                                    className='shrink-0 text-blue-400 hover:text-blue-300 cursor-pointer'
+                                >
+                                    Choose subtitles
+                                </button>
+                                <button
+                                    type='button'
+                                    aria-label='Dismiss'
+                                    onClick={() => setSubtitleNotice(null)}
+                                    className='shrink-0 text-stone-400 hover:text-white cursor-pointer'
+                                >
+                                    <RxCross2 />
+                                </button>
+                            </div>
+                        )}
 
                         <ShortcutActionDisplay
                             isVisible={hasUsedKeyboardShortcut}

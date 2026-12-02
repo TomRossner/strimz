@@ -28,6 +28,7 @@ declare global {
             checkDiskSpace: () => Promise<unknown>;
             detectSubtitlesLanguage: (filePath: string) => Promise<string | null>;
             convertSRTtoVTT: (srtFilePath: string, lang: string) => Promise<string | null>;
+            findSubtitleFile: (savedPath: string, fileName: string, dirs: string[]) => Promise<string | null>;
             
             onCheckingForUpdate: (cb) => void;
             onUpdateAvailable: (cb) => void;
