@@ -18,6 +18,7 @@ const Button = ({
     title = '',
     hidden = false,
     disabled = false,
+    'aria-label': ariaLabel,
 }: ButtonProps) => {
     const finalClass = twMerge(
         DEFAULT_BUTTON_CLASSNAME,
@@ -32,6 +33,7 @@ const Button = ({
             onMouseDown={onMouseDown}
             hidden={hidden}
             disabled={disabled}
+            aria-label={ariaLabel}
             className={finalClass}
         >
             {children}
@@ -46,6 +48,7 @@ const Button = ({
         title={title}
         disabled={disabled}
         hidden={hidden}
+        aria-label={ariaLabel}
         className={finalClass}
     >
         {children}

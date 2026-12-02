@@ -4,7 +4,7 @@ import { BsCircleFill } from 'react-icons/bs';
 import Rating from './Rating';
 import WatchTrailerButton from './WatchTrailerButton';
 import Summary from './Summary';
-import Genres from './Genres';
+import Genres, { GENRE_PILL_CLASS } from './Genres';
 import { useAppDispatch, useAppSelector } from '../../store/hooks';
 import { openModal } from '../../store/modals/modals.slice';
 import Button from '../Button';
@@ -250,9 +250,9 @@ const Metadata = ({movie}: MetadataProps) => {
         </p>
 
         {isLoadingGenres ? (
-            <div className='flex gap-1 items-center flex-wrap mb-3' aria-label="Loading categories">
+            <div className='mb-3 flex flex-wrap items-center gap-1.5' aria-label="Loading genres">
                 {[...Array(GENRES_TO_LOAD)].map((_, index) => (
-                    <span key={index} className="inline-block text-sm py-1 px-2 bg-gray-500 rounded-md animate-pulse w-14 min-h-[28px]" />
+                    <span key={index} className={`${GENRE_PILL_CLASS} w-16 animate-pulse bg-stone-800`}>&nbsp;</span>
                 ))}
             </div>
         ) : (

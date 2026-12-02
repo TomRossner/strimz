@@ -6,7 +6,7 @@ import { twMerge } from 'tailwind-merge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { useAppSelector } from '@/store/hooks';
 import { selectMovie } from '@/store/movies/movies.selectors';
-import { Qualities } from '@/utils/qualities';
+import QualityBadge from '../QualityBadge';
 
 interface TorrentSelectorProps {
     torrents: object[];
@@ -70,7 +70,8 @@ const TorrentSelector = ({torrents, quality, handleSelect, hash, title, idPrefix
                                         `)}
                                     >
                                         <span className={twMerge('flex min-w-0 items-center gap-2 text-sm', t.hash === hash ? 'font-bold' : 'font-light')}>
-                                            <span className='truncate'>{idx + 1}. {displayTitle} - {t.quality.toLowerCase() === '2160p' ? Qualities['4K'] : t.quality}</span>
+                                            <span className='truncate'>{idx + 1}. {displayTitle}</span>
+                                            <QualityBadge quality={t.quality} />
                                             {t.size && <span className='shrink-0 opacity-80'>{t.size}</span>}
                                         </span>
                                         <p className={twMerge('shrink-0 text-nowrap text-sm', t.hash === hash ? 'font-bold' : 'font-medium')}>{t.peers} peers / {t.seeds} seeds</p>
@@ -78,7 +79,7 @@ const TorrentSelector = ({torrents, quality, handleSelect, hash, title, idPrefix
                                 </TooltipTrigger>
                                 <TooltipContent>
                                     <p className='text-sm font-light'>
-                                        {displayTitle} - {t.quality.toLowerCase() === '2160p' ? Qualities['4K'] : t.quality}{t.size ? ` - ${t.size}` : ''} - {t.peers} peers / {t.seeds} seeds
+                                        {displayTitle} - {t.quality.toLowerCase() === '2160p' ? '4K' : t.quality}{t.size ? ` - ${t.size}` : ''} - {t.peers} peers / {t.seeds} seeds
                                     </p>
                                 </TooltipContent>
                             </Tooltip>

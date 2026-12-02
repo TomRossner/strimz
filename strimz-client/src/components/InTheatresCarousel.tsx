@@ -31,6 +31,7 @@ const toMovie = (movie: Record<string, unknown>): Movie => ({
   large_cover_image: (movie.large_cover_image as string) ?? '',
   torrents: (movie.torrents as object[]) ?? [],
   imdb_code: (movie.imdb_code as string) ?? '',
+  in_theatres: movie.in_theatres === true,
 });
 
 const InTheatresCarousel = () => {

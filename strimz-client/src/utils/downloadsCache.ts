@@ -7,6 +7,8 @@ export interface CachedDownloadInfo {
     quality: string;
     size: number;
     sizeBytes: number;
+    /** The torrent's name, which is also its folder in the downloads folder */
+    name?: string;
     subtitleFilePath: string | null;
     subtitleLang: string | null;
     poster?: string;
@@ -97,6 +99,43 @@ export const saveDownloadInfo = (hash: string, info: Omit<CachedDownloadInfo, 'h
         timestamp: Date.now(),
     };
     localStorage.setItem(DOWNLOADS_CACHE_KEY, JSON.stringify(cache));
+};
+
+/** Remembers a download's folder (its torrent name), to find it on disk once the torrent is gone */
+export const rememberDownloadFolder = (hash: string, name: string): boolean => {
+    if (!hash || !name) return false;
+    const cache = getDownloadsCache();
+    const info = cache[hash.toLowerCase()];
+    if (!info || info.name === name) return false;
+    info.name = name;
+    localStorage.setItem(DOWNLOADS_CACHE_KEY, JSON.stringify(cache));
+    return true;
+};
+
+const normalizeName = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Whether a folder in the downloads folder is this cached download. Folders are named after the
+ * torrent ("Fight Club (1999) [1080p] [YTS.MX]", "A.Minecraft.Movie.2025.1080p..."), the cache
+ * knows the movie title ("Fight Club"): the folder must be the title followed by the year, so
+ * "Alien" doesn't match "Alien Romulus (2024)".
+ */
+export const cacheEntryMatchesFolder = (info: CachedDownloadInfo, folderPath: string) => {
+    const label = folderPath.split(/[/\\]/).filter(Boolean).pop() || folderPath;
+    if (info.name && (info.name === folderPath || info.name === label)) return true;
+    if (!info.title) return false;
+    if (info.title === folderPath || info.title === label) return true;
+
+    const title = normalizeName(info.title);
+    const folder = normalizeName(label);
+    if (!title) return false;
+    if (folder === title) return true;
+    if (!folder.startsWith(`${title} `)) return false;
+
+    const year = folder.slice(title.length + 1).split(' ')[0];
+    if (!/^(19|20)\d{2}$/.test(year)) return false;
+    const slugYear = info.slug?.match(/-((?:19|20)\d{2})$/)?.[1];
+    return !slugYear || slugYear === year;
 };
 
 export const getDownloadInfo = (hash: string): CachedDownloadInfo | null => {
@@ -243,8 +282,8 @@ export const validateDownloadsCache = (
 
             // Try to find matching files on disk
             const matchingFiles = downloadedFiles.filter(file => {
-                const folderName = file.path.split(/[/\\]/)[0];
-                return folderName === cachedInfo.title || file.path.includes(cachedInfo.title);
+                const folders = file.path.split(/[/\\]/).filter(Boolean).slice(0, -1);
+                return folders.some((folder) => cacheEntryMatchesFolder(cachedInfo, folder));
             });
 
             if (matchingFiles.length > 0) {

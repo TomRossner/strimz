@@ -1,5 +1,6 @@
 import React from 'react';
-import { Qualities } from '../utils/qualities';
+import { qualityTiers } from '../utils/qualities';
+import QualityBadge from './QualityBadge';
 import { Torrent } from '../utils/types';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { setSelectedMovie } from '../store/movies/movies.slice';
@@ -25,6 +26,8 @@ export type Movie = {
   torrents: object[];
   description_full?: string;
   imdb_code: string;
+  /** Showing in theatres (set by the server); such a movie may have no torrents yet */
+  in_theatres?: boolean;
 }
 
 type Props = {
@@ -32,31 +35,18 @@ type Props = {
   setOpen: () => void;
 }
 
-const QUALITIES = {
-  '3D': '3D',
-  '720p': '720p',
-  '1080p': '1080p',
-  '2160p': '2160p',
-}
+// A movie counts as new for this long after its newest torrent was uploaded
+const NEW_FOR_MS = 14 * 24 * 60 * 60 * 1000;
 
-const getBestTorrentQuality = (torrents: Torrent[]): Qualities => {
-  const qualities = torrents.map(t => t.quality);
-  const map = new Map();
+/** When the movie's newest torrent was uploaded (ms), or 0 if unknown */
+const newestUpload = (torrents: Torrent[]) => torrents.reduce((latest, t) => {
+  const time = t.date_uploaded_unix
+    ? t.date_uploaded_unix * 1000
+    : Date.parse((t.date_uploaded || '').replace(' ', 'T'));
+  return Number.isFinite(time) && time > latest ? time : latest;
+}, 0);
 
-  for (const q of qualities) {
-    if (!map.has(q)) {
-      map.set(q, true);
-    }
-  }
-
-  if (map.has(QUALITIES['2160p'])) {
-    return Qualities['4K'];
-  } else if (map.has(QUALITIES['1080p'])) {
-    return Qualities['1080p'];
-  } else if (map.has(QUALITIES['720p'])) {
-    return Qualities['720p'];
-  } else return Qualities['3D'];
-}
+const TAG_CLASS = 'select-none rounded-sm border bg-black/70 px-1.5 py-0.5 text-xs font-semibold uppercase leading-none tracking-wide backdrop-blur-sm';
 
 const MovieCard = ({ movie, setOpen }: Props) => {
   const {
@@ -77,6 +67,13 @@ const MovieCard = ({ movie, setOpen }: Props) => {
   };
 
   const canStream = Array.isArray(torrents) && torrents.length > 0;
+  // The best quality the movie comes in (the dialog lists them all)
+  const bestTier = canStream ? qualityTiers((torrents as Torrent[]).map(t => t.quality))[0] : undefined;
+  // In theatres and nothing to stream yet
+  const isInTheatres = !!movie.in_theatres && !canStream;
+  // Just became available to stream
+  const uploadedAt = canStream ? newestUpload(torrents as Torrent[]) : 0;
+  const isNew = uploadedAt > 0 && Date.now() - uploadedAt < NEW_FOR_MS;
 
   return (
     <Button
@@ -101,11 +98,23 @@ const MovieCard = ({ movie, setOpen }: Props) => {
         p-0
       `}
     >
-      {canStream && (
-        <div className="absolute z-[5] bg-white text-black drop-shadow-md top-1 right-1 rounded-sm font-semibold px-2 py-1 text-center">
-          {getBestTorrentQuality(torrents as Torrent[])}
-        </div>
+      {isNew && (
+        <span
+          title={`Added ${new Date(uploadedAt).toLocaleDateString()}`}
+          className={`absolute z-[5] top-1.5 left-1.5 border-emerald-400 text-emerald-300 ${TAG_CLASS}`}
+        >
+          New
+        </span>
       )}
+      {isInTheatres && (
+        <span
+          title="In theatres now, not available to stream yet"
+          className={`absolute z-[5] top-1.5 right-1.5 border-stone-300 text-stone-100 ${TAG_CLASS}`}
+        >
+          In theatres
+        </span>
+      )}
+      {bestTier && <QualityBadge quality={bestTier} className="absolute z-[5] top-1.5 right-1.5" />}
       {(large_cover_image || medium_cover_image || small_cover_image) && (
         <img
           src={large_cover_image || medium_cover_image || small_cover_image || undefined}

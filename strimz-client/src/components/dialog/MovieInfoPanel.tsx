@@ -7,6 +7,7 @@ import { Movie } from '../MovieCard';
 import { DiskSpaceInfo, DownloadProgressData, Torrent } from '../../utils/types';
 import DownloadProgressCard from '../DownloadProgressCard';
 import QualitySelector from './QualitySelector';
+import QualityBadge from '../QualityBadge';
 import TorrentSelector from './TorrentSelector';
 import FileSize from './FileSize';
 import PlayButton from './PlayButton';
@@ -166,17 +167,17 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
         const torrents = movie?.torrents as Torrent[];
 
         if (Array.isArray(torrents) && hash && selectedQuality) {
-            const torrent: Torrent | undefined = torrents.find(t => (t.quality === selectedQuality) && (t.hash === hash));
-            
-            if (torrent) {
-                dispatch(setSelectedTorrent(torrent));
-            }
-
-            return torrent || null;
+            return torrents.find(t => (t.quality === selectedQuality) && (t.hash === hash)) || null;
         }
 
         return null;
-    }, [hash, selectedQuality, movie?.torrents, dispatch]);
+    }, [hash, selectedQuality, movie?.torrents]);
+
+    // Shared with the rest of the app after rendering: dispatching while rendering (as this did
+    // inside the useMemo) updates other components mid-render, which React warns about
+    useEffect(() => {
+        if (selectedTorrent) dispatch(setSelectedTorrent(selectedTorrent));
+    }, [selectedTorrent, dispatch]);
 
     const [diskSpace, setDiskSpace] = useState<DiskSpaceInfo | null>(null);
     const [suggestions, setSuggestions] = useState<Movie[]>([]);
@@ -682,7 +683,7 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
                 {downloadedMovieInfo && (
                     <p className='text-xs text-green-400 flex items-center gap-2'>
                         <MdFileDownloadDone className='text-lg shrink-0' />
-                        <span>You have downloaded this movie in {downloadedMovieInfo.quality}.</span>
+                        <span className='flex items-center gap-1.5'>You have downloaded this movie in <QualityBadge quality={downloadedMovieInfo.quality} />.</span>
                         <Button
                             onClick={handleWatchDownloaded}
                             className='text-blue-500 hover:text-blue-400 bg-transparent hover:bg-transparent border-0 p-0 h-auto'

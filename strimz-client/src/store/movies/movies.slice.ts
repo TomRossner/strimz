@@ -155,6 +155,7 @@ export const fetchMoviesAsync = createAsyncThunk(
         large_cover_image: movie.large_cover_image,
         torrents: movie.torrents,
         imdb_code: movie.imdb_code,
+        in_theatres: movie.in_theatres === true,
       } as Movie));
 
       const count = !!movies && (movies.length >= filters.limit) ? movie_count : filteredMovies.length;

@@ -7,7 +7,7 @@ import Page from '@/components/Page';
 import PageDescription from '@/components/PageDescription';
 import PageTitle from '@/components/PageTitle';
 import { deleteDownload, pauseDownload, playTorrent, restoreTorrent, resumeDownload, stopSeeding } from '@/services/movies';
-import { updateDownloadCompletion, removeDownloadInfo, updateDownloadProgress, validateDownloadsCache } from '@/utils/downloadsCache';
+import { updateDownloadCompletion, removeDownloadInfo, updateDownloadProgress, validateDownloadsCache, rememberDownloadFolder, cacheEntryMatchesFolder } from '@/utils/downloadsCache';
 import { selectCompleted, selectDownloads, selectDownloadedFiles } from '@/store/downloads/downloads.selectors';
 import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync } from '@/store/downloads/downloads.slice';
 import { getDownloadsCache, getSavedPosters, lookupSavedPoster, saveDownloadPoster, updateCachedPoster, CachedDownloadInfo } from '@/utils/downloadsCache';
@@ -24,6 +24,8 @@ import React, { useEffect, useRef, useState, useMemo, ChangeEvent } from 'react'
 import { BsDownload, BsPlayFill, BsTrash } from 'react-icons/bs';
 import { BiChevronDown, BiFolder, BiFolderOpen, BiMoviePlay, BiSearch } from 'react-icons/bi';
 import DownloadProgressCard from '@/components/DownloadProgressCard';
+import QualityBadge from '@/components/QualityBadge';
+import { qualityFromName, qualityTier } from '@/utils/qualities';
 import { MdFileDownloadDone } from 'react-icons/md';
 import { useNavigate } from 'react-router-dom';
 import { twMerge } from 'tailwind-merge';
@@ -287,6 +289,13 @@ const DownloadsPage = () => {
     // Sync cache with backend data when backend data arrives
     useEffect(() => {
         if (downloads.length > 0 || downloadedFiles.length > 0) {
+            // Remember each torrent's folder, to recognise it on disk once the torrent is no longer loaded
+            let foldersRemembered = false;
+            downloads.forEach((d) => {
+                if (d.name && rememberDownloadFolder(d.hash, d.name)) foldersRemembered = true;
+            });
+            if (foldersRemembered) setCacheValidationVersion(prev => prev + 1);
+
             // Validate and sync cache with backend data
             // This ensures cache completion status matches backend state
             const cacheUpdated = validateDownloadsCache(
@@ -423,13 +432,14 @@ const DownloadsPage = () => {
             let fileSize: number | undefined = undefined;
 
             if (filesByFolder.size > 0) {
-                for (const [folderName, files] of filesByFolder.entries()) {
-                    const label = folderLabel(folderName);
-                    if (folderName === cachedInfo.title || label === cachedInfo.title) {
-                        matchingFolder = folderName;
-                        matchingFiles = files;
-                        break;
-                    }
+                // Its own folder first (remembered torrent name), then one named after the movie,
+                // skipping folders another download already claimed (two qualities of one movie)
+                const folders = [...filesByFolder.entries()].filter(([folderName]) => !usedFolderNames.has(folderName.toLowerCase()));
+                const match = folders.find(([folderName]) => cachedInfo.name && (folderName === cachedInfo.name || folderLabel(folderName) === cachedInfo.name))
+                    || folders.find(([folderName]) => cacheEntryMatchesFolder(cachedInfo, folderName));
+                if (match) {
+                    matchingFolder = match[0];
+                    matchingFiles = match[1];
                 }
 
                 if (matchingFiles && matchingFiles.length > 0) {
@@ -494,7 +504,7 @@ const DownloadsPage = () => {
             // Check if this folder matches any cache entry by title (without hash match)
             let hasHashMatch = false;
             for (const info of Object.values(cache) as CachedDownloadInfo[]) {
-                if (folderName === info.title || label === info.title) {
+                if (cacheEntryMatchesFolder(info, folderName)) {
                     // If it has a hash and was already added, skip
                     if (info.hash && addedHashes.has(info.hash.toLowerCase())) {
                         hasHashMatch = true;
@@ -514,7 +524,7 @@ const DownloadsPage = () => {
             // Check if we have cached info for this file
             let cachedInfo: CachedDownloadInfo | null = null;
             for (const info of Object.values(cache) as CachedDownloadInfo[]) {
-                if (folderName === info.title || label === info.title) {
+                if (cacheEntryMatchesFolder(info, folderName)) {
                     cachedInfo = info;
                     break;
                 }
@@ -946,6 +956,9 @@ const DownloadsPage = () => {
             hasHash,
             fileOnly,
             displayTitle: cachedInfo?.title || download.title || download.name,
+            // The saved download knows its quality; otherwise the folder or file name usually says it
+            quality: (cachedInfo?.quality && qualityTier(cachedInfo.quality))
+                || qualityFromName(`${download.name} ${download.filePath || ''}`),
             posterUrl: cachedInfo?.poster || download.poster,
             progress,
             paused,
@@ -972,7 +985,7 @@ const DownloadsPage = () => {
 
     const renderDownloadItem = (download: CombinedDownload, isCompleted: boolean) => {
         const view = getItemView(download, isCompleted);
-        const { hasHash, fileOnly, displayTitle, posterUrl, isPendingVerification } = view;
+        const { hasHash, fileOnly, displayTitle, posterUrl, isPendingVerification, quality } = view;
         const showFileName = !collectionKey(download.name) && download.name !== displayTitle;
 
         return (
@@ -1008,7 +1021,14 @@ const DownloadsPage = () => {
                 <div className='flex min-w-0 flex-1 flex-col gap-2'>
                     <div className='flex min-w-0 items-start gap-2'>
                         <div className='min-w-0 flex-1'>
-                            <p className='line-clamp-2 break-words text-base md:text-lg font-medium text-stone-100'>{displayTitle}</p>
+                            {/* The tag sits beside the title, not in it: a long name clamped to two lines
+                                would otherwise cut it off */}
+                            <div className='flex min-w-0 items-start gap-2'>
+                                <p className='min-w-0 line-clamp-2 break-words text-base md:text-lg font-medium text-stone-100' title={displayTitle}>
+                                    {displayTitle}
+                                </p>
+                                {quality && <QualityBadge quality={quality} className='mt-1 md:mt-1.5' />}
+                            </div>
                             {showFileName && (
                                 <p className='truncate text-xs italic text-stone-500' title={download.name}>{download.name}</p>
                             )}
@@ -1038,7 +1058,7 @@ const DownloadsPage = () => {
                         <div className='flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-400'>
                             <span className='flex items-center gap-1 text-green-400'>
                                 <MdFileDownloadDone className='text-sm' />
-                                {fileOnly && !hasHash ? 'Completed (file only)' : 'Completed'}
+                                Completed
                             </span>
                             {view.completedSize > 0 && <span>{formatBytes(view.completedSize)}</span>}
                             {view.isSeeding && (

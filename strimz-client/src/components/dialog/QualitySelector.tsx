@@ -1,4 +1,5 @@
-import { QUALITIES, Qualities } from '../../utils/qualities';
+import { QUALITIES } from '../../utils/qualities';
+import QualityBadge from '../QualityBadge';
 import { Torrent } from '../../utils/types';
 import React from 'react';
 import { BsInfoCircle } from 'react-icons/bs';
@@ -65,25 +66,14 @@ const QualitySelector = ({torrents, handleSelect, selected, idPrefix = ''}: Qual
 
                             <label
                                 htmlFor={`${idPrefix}${q}`}
-                                className={twMerge(`
-                                    cursor-pointer
-                                    w-full
-                                    text-center
-                                    rounded-sm
-                                    text-white
-                                    px-2
-                                    py-1
-                                    flex
-                                    items-center
-                                    justify-between
-                                    ${q === selected ? 'bg-blue-500 hover:bg-blue-400' : 'bg-stone-800 hover:bg-stone-700'}
-                                `)}
-                                style={{
-                                    pointerEvents: isAvailable ? 'all' : 'none',
-                                    opacity: isAvailable ? '1' : '0.5',
-                                }}
+                                title={isAvailable ? undefined : 'Not available for this movie'}
+                                className={twMerge(
+                                    'flex cursor-pointer rounded-sm p-0.5 ring-2 ring-transparent transition',
+                                    q === selected ? 'ring-white' : 'hover:ring-stone-500',
+                                    !isAvailable && 'pointer-events-none opacity-30 grayscale'
+                                )}
                             >
-                                <p className={twMerge('truncate text-sm', q === selected ? 'font-bold' : 'font-light')}>{q.toLowerCase() === '2160p' ? Qualities['4K'] : q}</p>
+                                <QualityBadge quality={q} className='px-2.5 py-1 text-sm' />
                             </label>
                         </div>
                     )

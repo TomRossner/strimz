@@ -10,6 +10,8 @@ import { getMovieSuggestions } from '@/services/suggestions';
 import axios from 'axios';
 import { API_URL } from '@/utils/constants';
 import { posterForWatch } from '@/utils/downloadsCache';
+import QualityBadge from './QualityBadge';
+import { watchedQuality } from '@/utils/qualities';
 import { matchRelease, releaseTitle } from '@/utils/downloadPoster';
 import { useNavigate } from 'react-router-dom';
 import { formatTime } from '@/utils/formatTime';
@@ -33,6 +35,7 @@ const toMovie = (movie: Record<string, unknown>): Movie => ({
     large_cover_image: String(movie.large_cover_image || ''),
     torrents: (movie.torrents as object[]) ?? [],
     imdb_code: String(movie.imdb_code || ''),
+    in_theatres: movie.in_theatres === true,
 });
 
 const fetchRail = async (sortBy: string) => {
@@ -168,6 +171,7 @@ export const ContinueWatching = () => {
                         const progress = item.duration > 0 ? Math.min(100, (item.position / item.duration) * 100) : 0;
                         const isEpisode = item.kind === 'episode';
                         const poster = posterForWatch(item);
+                        const quality = watchedQuality(item);
                         const displayTitle = isEpisode
                             ? item.title
                             : (item.movie?.title || releaseTitle(item.title).title || item.title);
@@ -183,6 +187,7 @@ export const ContinueWatching = () => {
                                     {poster && (
                                         <img src={poster} alt='' className='h-full w-full object-cover' />
                                     )}
+                                    {quality && <QualityBadge quality={quality} className='absolute z-10 top-1.5 right-1.5' />}
                                     <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
                                         <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
                                             <BsPlayFill className='ml-0.5 text-3xl' />

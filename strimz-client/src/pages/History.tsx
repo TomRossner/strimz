@@ -12,6 +12,8 @@ import { setSelectedMovie } from '@/store/movies/movies.slice';
 import { API_URL } from '@/utils/constants';
 import { posterForWatch } from '@/utils/downloadsCache';
 import { formatTime } from '@/utils/formatTime';
+import { watchedQuality } from '@/utils/qualities';
+import QualityBadge from '@/components/QualityBadge';
 import React, { useState, useSyncExternalStore } from 'react';
 import { BsPlayFill, BsTrash } from 'react-icons/bs';
 import { RxCross2 } from 'react-icons/rx';
@@ -87,13 +89,18 @@ const HistoryPage = () => {
                     <ul className='flex flex-col gap-2 w-full'>
                         {history.map((item) => {
                             const poster = posterForWatch(item);
+                            const quality = watchedQuality(item);
                             return (
                             <li key={item.key} className='flex gap-3 items-center bg-stone-800 p-2 rounded-sm'>
                                 {poster && (
                                     <img src={poster} alt='' className={`object-cover rounded-sm ${item.kind === 'episode' ? 'h-12 w-20' : 'w-12 aspect-[2/3]'}`} />
                                 )}
                                 <div className='grow min-w-0'>
-                                    <p className='text-white truncate'>{item.title}</p>
+                                    {/* The tag beside the title, not in it, so a long title can't cut it off */}
+                                    <div className='flex min-w-0 items-center gap-2'>
+                                        <p className='text-white truncate' title={item.title}>{item.title}</p>
+                                        {quality && <QualityBadge quality={quality} />}
+                                    </div>
                                     <p className='text-xs text-stone-400'>
                                         {isMostlyWatched(item) ? 'Watched' : item.duration ? `${formatTime(item.position)} / ${formatTime(item.duration)}` : 'In progress'}
                                         {item.kind === 'episode' ? ' · Episode' : ''}
@@ -103,9 +110,13 @@ const HistoryPage = () => {
                                     <BsPlayFill />
                                     Resume
                                 </Button>
-                                <Button onClick={() => setPendingRemove(item)} className='gap-1.5 bg-stone-700 text-sm'>
+                                <Button
+                                    onClick={() => setPendingRemove(item)}
+                                    title='Remove from history'
+                                    aria-label={`Remove ${item.title} from history`}
+                                    className='aspect-square bg-stone-700 text-sm hover:bg-red-500/20 hover:text-red-400'
+                                >
                                     <BsTrash />
-                                    Remove
                                 </Button>
                             </li>
                             );
