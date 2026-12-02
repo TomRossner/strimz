@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut } from 'electron';
 import { createMainWindow } from './modules/mainWindow.js';
 import { startBackend, waitForBackendReady } from './modules/backend.js';
 import { attachIPCHandlers } from './modules/ipcHandlers.js';
@@ -78,17 +78,6 @@ app.whenReady().then(async () => {
             win.webContents.send('external-torrent', torrentArg);
             clearTimeout(timeout);
           }, 2000);
-        });
-      } else {
-        mainWindow.webContents.once('dom-ready', () => {
-          const text = clipboard.readText().trim();
-          if (text.startsWith('magnet:?')) {
-            setTimeout(() => {
-              if (!mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('clipboard-magnet', text);
-              }
-            }, 2000);
-          }
         });
       }
 

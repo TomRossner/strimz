@@ -38,7 +38,6 @@ declare global {
             onUpdateCheckSkipped: (cb) => void;
             onUpdateCheckFailed: (cb) => void;
             onExternalTorrent: (cb) => void;
-            onClipboardMagnet: (cb: (magnet: string) => void) => void;
             onMediaPlayPause: (cb: () => void) => void;
 
             offCheckingForUpdate: (cb) => void,
@@ -49,7 +48,6 @@ declare global {
             offUpdateCheckFailed: (cb) => void,
             offDownloadProgress: (cb) => void,
             offExternalTorrent: (cb) => void,
-            offClipboardMagnet: () => void,
             offMediaPlayPause: () => void,
 
             ipcRenderer: {

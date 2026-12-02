@@ -3,7 +3,7 @@ import SplashScreen from './components/SplashScreen';
 import { ping } from './utils/ping';
 import Home from './components/Home';
 import { useAppDispatch, useAppSelector } from './store/hooks';
-import { fetchFavoritesAsync, fetchMoviesAsync, fetchWatchListAsync, setError, setFilters, setPendingMagnet } from './store/movies/movies.slice';
+import { fetchFavoritesAsync, fetchMoviesAsync, fetchWatchListAsync, setError, setFilters } from './store/movies/movies.slice';
 import axios, { isAxiosError } from 'axios';
 import { selectError, selectFilters, selectLastFetchParams, selectMoviesMap } from './store/movies/movies.selectors';
 import { hasActiveFilters } from './utils/filters';
@@ -19,7 +19,6 @@ import Menu from './components/Menu';
 import VpnReminderDialog from './components/VpnReminderDialog';
 import { selectIsVpnActive } from './store/vpn/vpn.selectors';
 import { fetchUserSettings, Settings } from './store/settings/settings.slice';
-import { openModal } from './store/modals/modals.slice';
 import DownloadsPage from './pages/Downloads';
 import { fetchAllDownloadsAsync, fetchDownloadedFilesAsync, setCompleted } from './store/downloads/downloads.slice';
 import { createNewStreamClient } from './utils/createStreamClient';
@@ -228,16 +227,6 @@ const MoviesPage = () => {
     settings.maxUploadKbps,
     settings.maxConnections,
   ]);
-
-  useEffect(() => {
-    const handleClipboardMagnet = (magnet: string) => {
-      dispatch(setPendingMagnet(magnet));
-      dispatch(openModal('playFromMagnet'));
-    };
-
-    window.electronAPI.onClipboardMagnet(handleClipboardMagnet);
-    return () => window.electronAPI.offClipboardMagnet();
-  }, [dispatch]);
 
   useEffect(() => {
     if (!settings.reopenLastTitle || reopenedSession.current || isLoading) return;

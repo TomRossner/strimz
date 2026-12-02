@@ -47,7 +47,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onUpdateCheckSkipped: (cb) => ipcRenderer.on('update-check-skipped', (_, msg) => cb(msg)),
   onUpdateCheckFailed: (cb) => ipcRenderer.on('update-check-failed', (_, msg) => cb(msg)),
   onExternalTorrent: (cb) => ipcRenderer.on(CHANNELS.EXTERNAL_TORRENT, (_, filePath) => cb(filePath)),
-  onClipboardMagnet: (cb) => ipcRenderer.on('clipboard-magnet', (_, magnet) => cb(magnet)),
   onMediaPlayPause: (cb) => ipcRenderer.on('media-play-pause', cb),
 
   offCheckingForUpdate: (cb) => ipcRenderer.removeListener('checking-for-update', cb),
@@ -58,7 +57,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   offUpdateCheckFailed: (cb) => ipcRenderer.removeListener('update-check-failed', cb),
   offDownloadProgress: (cb) => ipcRenderer.removeListener('update-download-progress', cb),
   offExternalTorrent: (cb) => ipcRenderer.removeListener(CHANNELS.EXTERNAL_TORRENT, cb),
-  offClipboardMagnet: () => ipcRenderer.removeAllListeners('clipboard-magnet'),
   offMediaPlayPause: () => ipcRenderer.removeAllListeners('media-play-pause'),
 
   ipcRenderer: {
