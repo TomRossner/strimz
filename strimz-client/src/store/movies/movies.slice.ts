@@ -16,6 +16,8 @@ interface MoviesState {
   movies: Map<string, Movie>;
   isLoading: boolean;
   error: string | null;
+  /** Loading a further page failed: shown at the end of the list, the movies so far stay */
+  loadMoreError: string | null;
   currentPage: number;
   nextPage: number;
   moviesSearchCount: number | null;
@@ -46,6 +48,7 @@ const initialState: MoviesState = {
   movies: new Map(),
   isLoading: false,
   error: null,
+  loadMoreError: null,
   currentPage: DEFAULT_PAGE,
   nextPage: DEFAULT_PAGE + 1,
   moviesSearchCount: DEFAULT_MOVIES_SEARCH_COUNT,
@@ -409,17 +412,26 @@ const moviesSlice = createSlice({
         state.moviesSearchCount = payload.moviesCount ?? DEFAULT_MOVIES_SEARCH_COUNT;
         state.maxMovieCount = payload.moviesCount >= state.maxMovieCount ? payload.moviesCount : state.maxMovieCount;
         state.isLoading = false;
-        state.error = payload.movies.size ? null : "No movies were found";
+        // No results is not an error: the list shows an empty state instead
+        state.error = null;
+        state.loadMoreError = null;
       })
       .addCase(fetchMoviesAsync.pending, (state) => {
         state.isLoading = !state.moviesSearchCount || (state.moviesSearchCount > state.movies.size);
         state.error = null;
+        state.loadMoreError = null;
         state.movies = state.filters.page === DEFAULT_PAGE ? initialState.movies : state.movies;
       })
       .addCase(fetchMoviesAsync.rejected, (state, action) => {
         state.isLoading = false;
-        console.log(action.error)
-        state.error = action.payload as string;
+        console.error(action.error);
+        const message = (action.payload as string) || 'We encountered an error while fetching movies.';
+        // A later page failing keeps the movies already shown and offers a retry below them
+        if ((action.meta.arg?.page ?? DEFAULT_PAGE) > DEFAULT_PAGE && state.movies.size) {
+          state.loadMoreError = message;
+        } else {
+          state.error = message;
+        }
       })
 
       .addCase(fetchFavoritesAsync.fulfilled, (state, action) => {

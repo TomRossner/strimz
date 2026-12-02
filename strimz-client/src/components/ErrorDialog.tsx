@@ -1,42 +1,36 @@
 import React from 'react';
 import Dialog from './Dialog';
-import { useAppDispatch, useAppSelector } from '../store/hooks';
-import { selectError } from '../store/movies/movies.selectors';
-import { setError } from '../store/movies/movies.slice';
-import { closeModal } from '../store/modals/modals.slice';
 import Button from './Button';
 import { BsInfoCircle } from 'react-icons/bs';
+import { twMerge } from 'tailwind-merge';
 
-interface ErrorDialogProps {
-  onClose?: () => void;
-  btnText?: string;
+export interface ErrorDialogAction {
+  label: string;
+  onClick: () => void;
+  /** The suggested way out, e.g. "Try again" */
+  primary?: boolean;
+  disabled?: boolean;
 }
 
-const ErrorDialog = ({onClose, btnText = "Got it"}: ErrorDialogProps) => {
-    const dispatch = useAppDispatch();
-    const moviesError = useAppSelector(selectError);
+interface ErrorDialogProps {
+  isOpen: boolean;
+  message: string;
+  title?: string;
+  /** What the user can do about this error, in display order */
+  actions: ErrorDialogAction[];
+}
 
-    const handleClose = () => {
-        if (onClose) {
-          dispatch(closeModal('error'));
-          onClose();
-          return;
-        }
-        
-        dispatch(closeModal('error'));
-        dispatch(setError(''));
-    }
-
-    const isGeoBlocked = moviesError?.includes('403');
+const ErrorDialog = ({ isOpen, message, title = 'Whoops!', actions }: ErrorDialogProps) => {
+  const isGeoBlocked = message.includes('403');
 
   return (
     <Dialog
-      isOpen={!!moviesError}
+      isOpen={isOpen}
       size="small"
-      title="Whoops!"
+      title={title}
       className="flex-col px-2 justify-between grow"
     >
-      <p className="self-start text-white">{moviesError}</p>
+      <p className="self-start text-white">{message}</p>
 
       {isGeoBlocked && (
         <p className="mt-2 flex gap-2 text-stone-500">
@@ -47,10 +41,20 @@ const ErrorDialog = ({onClose, btnText = "Got it"}: ErrorDialogProps) => {
         </p>
       )}
 
-      <div className="w-full flex justify-end py-2">
-        <Button onClick={handleClose} className="border border-stone-300">
-          {btnText}
-        </Button>
+      <div className="w-full flex justify-end gap-2 py-2">
+        {actions.map(({ label, onClick, primary, disabled }) => (
+          <Button
+            key={label}
+            onClick={onClick}
+            disabled={disabled}
+            className={twMerge(
+              'border',
+              primary ? 'border-blue-500 bg-blue-600 hover:bg-blue-500' : 'border-stone-300'
+            )}
+          >
+            {label}
+          </Button>
+        ))}
       </div>
     </Dialog>
   )

@@ -3,7 +3,9 @@ import MovieCard from './MovieCard';
 import { twMerge } from 'tailwind-merge';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { fetchMoviesAsync, setFilters, setLastFetchParams } from '../store/movies/movies.slice';
-import { selectCurrentPage, selectError, selectFilters, selectIsLoading, selectLastFetchParams, selectMoviesMap, selectNextPage, selectQuery } from '../store/movies/movies.selectors';
+import { selectCurrentPage, selectError, selectFilters, selectIsLoading, selectLastFetchParams, selectLoadMoreError, selectMoviesMap, selectNextPage, selectQuery } from '../store/movies/movies.selectors';
+import { DEFAULT_PARAMS } from '../utils/constants';
+import { hasActiveFilters } from '../utils/filters';
 import MoviesListSkeleton from './MoviesListSkeleton';
 import { DEFAULT_FETCH_LIMIT, DEFAULT_GENRE, DEFAULT_QUALITY, DEFAULT_RATING } from '../utils/constants';
 import { OrderBy, SortBy } from '../services/movies';
@@ -22,6 +24,7 @@ const MoviesList = () => {
   const nextPage = useAppSelector(selectNextPage);
   const filters = useAppSelector(selectFilters);
   const error = useAppSelector(selectError);
+  const loadMoreError = useAppSelector(selectLoadMoreError);
   const currentQuery = useAppSelector(selectQuery);
 
   const settings = useAppSelector(selectSettings);
@@ -64,6 +67,16 @@ const MoviesList = () => {
       dispatch(setLastFetchParams(params));
     }
   }, [params, dispatch]);
+
+  // Repeats the request that failed (same filters and page)
+  const retryFetch = useCallback(() => {
+    dispatch(fetchMoviesAsync(lastFetchParams ?? params));
+  }, [dispatch, lastFetchParams, params]);
+
+  const canResetFilters = hasActiveFilters(params);
+  const resetFilters = () => dispatch(setFilters(DEFAULT_PARAMS));
+  const showEmptyState = !isLoading && !error && !moviesMap.size && !!lastFetchParams;
+  const showErrorState = !isLoading && !!error && !moviesMap.size;
 
   const handleScroll = useCallback(() => {
     if (isMovieDialogOpen) return;
@@ -117,7 +130,36 @@ const MoviesList = () => {
         )
       }
 
-      {hasNextPage && !error && !settings.loadOnScroll && (
+      {(showEmptyState || showErrorState) && (
+        <div className='col-span-full flex flex-col items-center gap-3 py-16 text-center select-none'>
+          <p className='text-lg text-white'>
+            {showErrorState
+              ? "Couldn't load movies."
+              : params.query_term
+                ? `No movies found for "${params.query_term}".`
+                : 'No movies match these filters.'}
+          </p>
+          <div className='flex gap-2'>
+            {showErrorState && (
+              <Button onClick={retryFetch} className='bg-blue-600 hover:bg-blue-500'>Try again</Button>
+            )}
+            {canResetFilters && (
+              <Button onClick={resetFilters} className='border border-stone-500'>Reset filters</Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {loadMoreError && !isLoading && (
+        <div className='col-span-full flex items-center justify-center gap-3 py-3 text-sm text-stone-400 select-none'>
+          <span>Couldn't load more movies.</span>
+          <Button onClick={retryFetch} className='py-0.5 bg-transparent text-blue-500 hover:text-blue-400 hover:bg-stone-800'>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {hasNextPage && !error && !loadMoreError && !settings.loadOnScroll && (
         <Button
           onClick={handleLoadMore}
           disabled={isLoading}

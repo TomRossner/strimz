@@ -8,7 +8,7 @@ import Button from './Button';
 import PageDescription from './PageDescription';
 import { selectSettings } from '@/store/settings/settings.selectors';
 import { getTorrentData } from '@/services/movies';
-import { setError, setExternalTorrent, setPendingMagnet } from '@/store/movies/movies.slice';
+import { setExternalTorrent, setPendingMagnet } from '@/store/movies/movies.slice';
 import { selectPendingMagnet } from '@/store/movies/movies.selectors';
 import LoadingIcon from './LoadingIcon';
 import { IoWarningOutline, IoCloseCircle } from 'react-icons/io5';
@@ -79,8 +79,9 @@ const PlayFromMagnetModal = () => {
                         ? error 
                         : 'An error occurred while fetching torrent data.';
                 
+                // Shown in this dialog, where the link can be corrected. Not the app-wide error,
+                // which would cover the whole app for a bad link.
                 setErrorMessage(errorMsg);
-                dispatch(setError(errorMsg));
             } finally {
                 setIsLoading(false);
             }

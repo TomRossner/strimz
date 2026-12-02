@@ -9,6 +9,7 @@ export const selectMaxMovieCount = (state: RootState) => state.movies.maxMovieCo
 export const selectQuery = (state: RootState) => state.movies.currentQuery;
 export const selectFilters = (state: RootState) => state.movies.filters;
 export const selectError = (state: RootState) => state.movies.error;
+export const selectLoadMoreError = (state: RootState) => state.movies.loadMoreError;
 export const selectMovie = (state: RootState) => state.movies.selectedMovie;
 export const selectLastFetchParams = (state: RootState) => state.movies.lastFetchParams;
 export const selectFavorites = (state: RootState) => state.movies.favorites;

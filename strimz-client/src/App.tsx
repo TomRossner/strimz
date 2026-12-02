@@ -3,9 +3,10 @@ import SplashScreen from './components/SplashScreen';
 import { ping } from './utils/ping';
 import Home from './components/Home';
 import { useAppDispatch, useAppSelector } from './store/hooks';
-import { fetchFavoritesAsync, fetchWatchListAsync, setError, setFilters, setPendingMagnet } from './store/movies/movies.slice';
+import { fetchFavoritesAsync, fetchMoviesAsync, fetchWatchListAsync, setError, setFilters, setPendingMagnet } from './store/movies/movies.slice';
 import axios, { isAxiosError } from 'axios';
-import { selectError, selectFilters, selectMoviesMap } from './store/movies/movies.selectors';
+import { selectError, selectFilters, selectLastFetchParams, selectMoviesMap } from './store/movies/movies.selectors';
+import { hasActiveFilters } from './utils/filters';
 import ErrorDialog from './components/ErrorDialog';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { API_URL, DEFAULT_PARAMS } from './utils/constants';
@@ -89,19 +90,54 @@ const MoviesPage = () => {
   const isVpnActive = useAppSelector(selectIsVpnActive);
   const settings = useAppSelector(selectSettings);
 
-  const handleErrorClose = () => {
-      dispatch(setFilters(DEFAULT_PARAMS));
-      dispatch(setError(''));
-  }
+  const lastFetchParams = useAppSelector(selectLastFetchParams);
+
+  // The local server couldn't be reached: nothing works without it, so this blocks the app
+  // until it answers (Try again) or the user quits
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [isRetryingServer, setIsRetryingServer] = useState(false);
 
   const handleError = useCallback((err: unknown) => {
     console.error(err);
-    return dispatch(setError(
-      isAxiosError(err) && typeof err.response?.data.error === 'string'
+    setServerError(
+      isAxiosError(err) && typeof err.response?.data?.error === 'string'
         ? err.response.data.error
-        : "Server error. Please restart the app."
-      ));
-  }, [dispatch]);
+        : "Strimz couldn't connect to its server. It may still be starting up."
+    );
+  }, []);
+
+  const retryMovies = useCallback(() => {
+    dispatch(setError(''));
+    dispatch(fetchMoviesAsync(lastFetchParams ?? filters));
+  }, [dispatch, lastFetchParams, filters]);
+
+  const retryServer = useCallback(async () => {
+    setIsRetryingServer(true);
+    try {
+      await ping();
+      setServerError(null);
+      // Load what failed while the server was unreachable
+      dispatch(fetchUserSettings());
+      dispatch(fetchAllDownloadsAsync());
+      retryMovies();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setIsRetryingServer(false);
+    }
+  }, [dispatch, handleError, retryMovies]);
+
+  const moviesErrorActions = [
+    { label: 'Try again', primary: true, onClick: retryMovies },
+    ...(hasActiveFilters(filters) ? [{
+      label: 'Reset filters',
+      onClick: () => {
+        dispatch(setError(''));
+        dispatch(setFilters(DEFAULT_PARAMS));
+      },
+    }] : []),
+    { label: 'Close', onClick: () => dispatch(setError('')) },
+  ];
 
   const downloads = useAppSelector(selectDownloads);
   const downloadedFiles = useAppSelector(selectDownloadedFiles);
@@ -231,14 +267,27 @@ const MoviesPage = () => {
     }
   }, [downloads, downloadedFiles]);
 
-  if (error && !filters.query_term && !filters.genre) return (
-    <ErrorDialog btnText='Quit' onClose={() => window.electronAPI.quitApp()} />
+  if (serverError) return (
+    <ErrorDialog
+      isOpen
+      title="Can't reach the server"
+      message={serverError}
+      actions={[
+        { label: isRetryingServer ? 'Trying...' : 'Try again', primary: true, disabled: isRetryingServer, onClick: retryServer },
+        { label: 'Quit', onClick: () => window.electronAPI.quitApp() },
+      ]}
+    />
   )
 
   return isLoading && !moviesMap.size ? <SplashScreen /> : (
     <>
       <Overlay active={isOverlayActive} />
-      <ErrorDialog onClose={handleErrorClose} />
+      <ErrorDialog
+        isOpen={!!error}
+        message={error || ''}
+        title="Couldn't load movies"
+        actions={moviesErrorActions}
+      />
       <Suspense fallback={null}>
         <MovieDialog />
         <FiltersDialog />
