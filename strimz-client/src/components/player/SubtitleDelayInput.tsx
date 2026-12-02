@@ -5,6 +5,9 @@ import WithTooltip from '../WithTooltip';
 export const SUBTITLE_DELAY_STEP = 0.5;
 const MIN_DELAY = -60;
 const MAX_DELAY = 60;
+// Holding an arrow: wait this long, then step every HOLD_REPEAT_MS
+const HOLD_DELAY_MS = 400;
+const HOLD_REPEAT_MS = 80;
 
 // Partial input accepted while typing: "", "-", "2.", "-0.", "-2.6"...
 const PARTIAL_NUMBER = /^-?\d*\.?\d*$/;
@@ -37,12 +40,61 @@ const SubtitleDelayInput = ({ value, onChange }: SubtitleDelayInputProps) => {
         if (!isEditingRef.current) setDraft(String(value));
     }, [value]);
 
+    // The value steps start from. Kept in a ref so the press-and-hold repeat, which runs from
+    // timers, keeps counting from its own last step instead of a stale render's value.
+    const currentRef = useRef(value);
+    currentRef.current = parseDelay(draft) ?? value;
+    const onChangeRef = useRef(onChange);
+    onChangeRef.current = onChange;
+
     const stepBy = (direction: 1 | -1) => {
-        const current = parseDelay(draft) ?? value;
-        const next = round(clamp(current + direction * SUBTITLE_DELAY_STEP));
+        const next = round(clamp(currentRef.current + direction * SUBTITLE_DELAY_STEP));
+        currentRef.current = next;
         setDraft(String(next));
-        onChange(next);
+        onChangeRef.current(next);
     };
+
+    // Press-and-hold on an arrow: one step right away, then repeated steps after a short pause
+    const holdTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const holdIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+    const stopHold = () => {
+        if (holdTimeoutRef.current) clearTimeout(holdTimeoutRef.current);
+        if (holdIntervalRef.current) clearInterval(holdIntervalRef.current);
+        holdTimeoutRef.current = null;
+        holdIntervalRef.current = null;
+    };
+
+    const startHold = (e: React.PointerEvent<HTMLButtonElement>, direction: 1 | -1) => {
+        if (e.button !== 0) return;
+        // No focus change and no text selection from (repeated) presses
+        e.preventDefault();
+        stopHold();
+        stepBy(direction);
+        holdTimeoutRef.current = setTimeout(() => {
+            holdIntervalRef.current = setInterval(() => stepBy(direction), HOLD_REPEAT_MS);
+        }, HOLD_DELAY_MS);
+    };
+
+    // Released outside the button, window lost focus, or the panel closed mid-press
+    useEffect(() => {
+        window.addEventListener('pointerup', stopHold);
+        window.addEventListener('blur', stopHold);
+        return () => {
+            window.removeEventListener('pointerup', stopHold);
+            window.removeEventListener('blur', stopHold);
+            stopHold();
+        };
+    }, []);
+
+    const holdHandlers = (direction: 1 | -1) => ({
+        onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => startHold(e, direction),
+        onPointerUp: stopHold,
+        onPointerLeave: stopHold,
+        onPointerCancel: stopHold,
+        onMouseDown: (e: React.MouseEvent) => e.preventDefault(),
+        onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+    });
 
     const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -53,10 +105,10 @@ const SubtitleDelayInput = ({ value, onChange }: SubtitleDelayInputProps) => {
         }
     };
 
-    const stepButtonClass = 'flex items-center justify-center h-1/2 px-1 text-[10px] text-stone-300 hover:bg-stone-600 hover:text-white cursor-pointer';
+    const stepButtonClass = 'flex items-center justify-center h-1/2 px-1 text-[10px] text-stone-300 hover:bg-stone-600 hover:text-white active:bg-stone-500 cursor-pointer select-none outline-none focus:outline-none touch-none';
 
     return (
-        <div className='flex items-stretch h-7 bg-stone-700 border border-stone-600 rounded focus-within:border-blue-500 overflow-hidden'>
+        <div className='flex items-stretch h-7 bg-stone-700 border border-stone-600 rounded focus-within:border-blue-500 overflow-hidden select-none'>
             <WithTooltip label={<>Arrow keys change the delay by {SUBTITLE_DELAY_STEP}s.<br />Any value can be typed, e.g. 0.3 or -2.6.</>}>
             <input
                 type='text'
@@ -82,7 +134,7 @@ const SubtitleDelayInput = ({ value, onChange }: SubtitleDelayInputProps) => {
                     if (parsed !== value) onChange(parsed);
                 }}
                 onKeyDown={handleKeyDown}
-                className='w-14 pl-2 text-base font-medium text-stone-300 bg-transparent outline-none'
+                className='w-14 pl-2 select-text text-base font-medium text-stone-300 bg-transparent outline-none'
             />
             </WithTooltip>
             <div className='flex flex-col border-l border-stone-600'>
@@ -91,7 +143,7 @@ const SubtitleDelayInput = ({ value, onChange }: SubtitleDelayInputProps) => {
                         type='button'
                         tabIndex={-1}
                         aria-label={`Increase delay by ${SUBTITLE_DELAY_STEP}s`}
-                        onClick={() => stepBy(1)}
+                        {...holdHandlers(1)}
                         className={stepButtonClass}
                     >
                         <BsChevronUp />
@@ -102,7 +154,7 @@ const SubtitleDelayInput = ({ value, onChange }: SubtitleDelayInputProps) => {
                         type='button'
                         tabIndex={-1}
                         aria-label={`Decrease delay by ${SUBTITLE_DELAY_STEP}s`}
-                        onClick={() => stepBy(-1)}
+                        {...holdHandlers(-1)}
                         className={stepButtonClass}
                     >
                         <BsChevronDown />

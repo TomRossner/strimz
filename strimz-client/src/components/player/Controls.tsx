@@ -527,8 +527,9 @@ const Controls = ({
     }, [hash, title, slug, moviesMap, dispatch]);
 
     const handleSelectSubtitleLanguage = async (langId: string, fileId: string) => {
-        // If clicking on the current selected file (same language AND same fileId), do nothing
-        if (subtitleLang && selectedSubtitleFileId && 
+        // If clicking on the file that is already loaded (same language AND same fileId), do nothing.
+        // A selected file without a path (its download failed) can be picked again to retry.
+        if (subtitleFilePath && subtitleLang && selectedSubtitleFileId &&
             subtitleLang.toLowerCase() === langId.toLowerCase() && 
             selectedSubtitleFileId === fileId) {
             return;
@@ -698,10 +699,13 @@ const Controls = ({
                 );
                 // Ignore if the user picked another file meanwhile, or closed the player
                 if (!isLatestRequest()) return;
+                if (!downloadedPath) throw new Error('No subtitle file was returned');
                 dispatch(setSubtitleFilePath(downloadedPath));
                 dispatch(setIsSubtitlesEnabled(true)); // Enable subtitles when downloaded
             } catch (error) {
                 console.error('Error downloading subtitle from API:', error);
+                // Don't leave a file checked in the list when it isn't the one being shown
+                if (isLatestRequest()) dispatch(setSelectedSubtitleFileId(null));
             } finally {
                 // An older download finishing must not hide the indicator of the current one
                 if (isLatestRequest()) setIsDownloadingSubs(false);
@@ -1132,7 +1136,7 @@ const Controls = ({
                     </div>
                 </div>
                 
-                <div className='border-b border-stone-500 py-1 flex flex-col w-full items-center justify-between gap-1'>
+                <div className='border-b border-stone-500 py-1 flex flex-col w-full items-center justify-between gap-1 select-none'>
                     <div className='w-full flex'>
                         <span className='text-start text-[16px] text-white w-full'>Delay</span>
                         
@@ -1224,6 +1228,11 @@ const Controls = ({
                     isLoading={isLoadingSubs || isResolvingMovie || isFetchingLanguages}
                     isDownloading={isDownloadingSubs}
                     onSelectSubtitle={handleSelectSubtitleLanguage}
+                    onRemoveSubtitle={() => {
+                        // A download still in flight must not bring the removed subtitles back
+                        subtitleRequestRef.current += 1;
+                        setIsDownloadingSubs(false);
+                    }}
                 />
                 {/* Manual subtitle file upload button below selector */}
                 <Button

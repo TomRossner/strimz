@@ -3,7 +3,7 @@ import Button from '../Button';
 import { PiSubtitles } from 'react-icons/pi';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { selectSubtitleFilePath, selectSubtitleLang, selectIsSubtitlesEnabled, selectSelectedSubtitleFileId } from '@/store/movies/movies.selectors';
-import { setSelectedSubtitleFileId, setSubtitleFilePath, setSubtitleLang } from '@/store/movies/movies.slice';
+import { setIsSubtitlesEnabled, setSelectedSubtitleFileId, setSubtitleFilePath, setSubtitleLang } from '@/store/movies/movies.slice';
 import { twMerge } from 'tailwind-merge';
 import { RxCross2 } from 'react-icons/rx';
 import { detectLanguageFromSubtitle, extractTextFromSubtitle, getFlagEmoji, resolveCountryCode } from '@/utils/detectLanguage';
@@ -26,6 +26,8 @@ interface SubtitlesSelectorProps {
     containerClassName?: string;
     useOnSelect?: boolean;
     onSelectSubtitle: (langId: string, fileId: string) => void;
+    /** Called after the active file is removed, e.g. to cancel a download still in flight */
+    onRemoveSubtitle?: () => void;
     subtitleContainerClassName?: string;
     isSelected?: boolean;
     isLoading: boolean;
@@ -43,6 +45,7 @@ const SubtitlesSelector = ({
     containerClassName,
     subtitleContainerClassName,
     onSelectSubtitle,
+    onRemoveSubtitle,
     useOnSelect,
     languages = [],
     languageFiles = {},
@@ -102,6 +105,17 @@ const SubtitlesSelector = ({
         };
     }, [subtitleFilePath, selectedSubtitleFileId, getSubtitleLanguage]);
     
+    // Removes the active file: subtitles go off and no file stays checked in the list.
+    // The language is kept (it is the remembered preference), so another file of the same
+    // language can be picked right away.
+    const handleRemoveSubtitle = (event: React.MouseEvent) => {
+        event.stopPropagation();
+        dispatch(setSelectedSubtitleFileId(null));
+        dispatch(setSubtitleFilePath(null));
+        dispatch(setIsSubtitlesEnabled(false));
+        onRemoveSubtitle?.();
+    }
+
     // SRT -> VTT conversion happens only in Player, which cancels outdated conversions.
     // A second, unsynchronized conversion here could finish late and show a previous file's cues.
 
@@ -134,14 +148,6 @@ const SubtitlesSelector = ({
 
         {subtitleFilePath && (
             <div
-                onClick={() => {
-                    // Get fileId from languageFiles if available
-                    const files = languageFiles[subtitleLang as string] || [];
-                    const fileId = files.length > 0 ? files[0].fileId : '';
-                    if (fileId) {
-                        onSelectSubtitle(subtitleLang as string, fileId);
-                    }
-                }}
                 className={twMerge(`
                     flex
                     items-center
@@ -177,7 +183,8 @@ const SubtitlesSelector = ({
                 {subtitleFilePath &&
                     <Button
                         className='text-[12px] px-0.5 py-0.5 bg-stone-800 hover:bg-stone-700'
-                        onClick={() => dispatch(setSubtitleFilePath(null))}
+                        onClick={handleRemoveSubtitle}
+                        title='Remove subtitles'
                     >
                         <RxCross2 />
                     </Button>
