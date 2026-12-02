@@ -28,12 +28,14 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
   const updateStatus = useAppSelector(selectUpdateStatus);
   const updateProgress = useAppSelector(selectUpdateProgress);
   const isUpdateReady = updateStatus === 'downloaded';
-  const hasUpdate = isUpdateReady || updateStatus === 'available';
+  const isSettingsPage = pathname.startsWith('/settings');
+  // The button leads to Settings, where the update is installed: not needed once there
+  const hasUpdate = (isUpdateReady || updateStatus === 'available') && !isSettingsPage;
 
   const handleUpdateClick = useCallback(() => {
     dispatch(setHighlightInstall(true));
-    if (!pathname.startsWith('/settings')) navigate('/settings');
-  }, [dispatch, navigate, pathname]);
+    navigate('/settings');
+  }, [dispatch, navigate]);
 
   const handleOpen = useCallback(() => {
     if (isMovieDialogOpen) {
@@ -141,7 +143,9 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
               : `Downloading update${updateProgress !== null ? ` ${Math.floor(updateProgress)}%` : '...'}`}
           </span>
           {isUpdateReady && (
-            <span className='absolute -top-1 -right-1 flex size-2.5'>
+            // Inset from the right edge: the ping grows to twice the dot's size, and past the
+            // edge of the page it would make the page scroll sideways on every pulse
+            <span className='pointer-events-none absolute -top-1 right-1 flex size-2.5'>
               <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-green-300 opacity-75' />
               <span className='relative inline-flex size-2.5 rounded-full bg-green-300' />
             </span>
