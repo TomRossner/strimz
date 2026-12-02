@@ -58,7 +58,7 @@ const Progress = ({hash, progressOnly = false, className, withDownloadSpeed = fa
     : (<p className={twMerge(`text-white text-xl mt-6 z-50 ${className} flex items-center gap-2`)}>
         {progress.percentage
           ? `Downloading... ${progress.percentage}%`
-          : 'Getting ready...'
+          : 'Starting the download...'
         }
 
         {!!progress.downloadSpeed && !!progress.percentage && withDownloadSpeed && (

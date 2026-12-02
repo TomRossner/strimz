@@ -9,6 +9,15 @@ import createDir from "../utils/createDirectory.js";
 import deleteDirectory from "../utils/deleteDirectory.js";
 import { extractImdbCodeFromText } from "../utils/extractImdbCode.js";
 import { yts } from "../yts/yts.js";
+import { EventEmitter } from "events";
+import {
+    METADATA_TIMEOUT_MS,
+    TORRENT_NOT_FOUND_MESSAGE,
+    TORRENT_TIMEOUT_MESSAGE,
+    TorrentFailureReason,
+    TorrentStatus,
+    watchTorrentStatus,
+} from "../utils/torrentStatus.js";
 
 export let client: WebTorrent.Instance | null = null;
 export const activeTorrents: Map<string, WebTorrent.Torrent> = new Map();
@@ -133,7 +142,8 @@ export const handleNewTorrent = async (req: Request, res: Response) => {
             return;
         }
 
-        const torrentExists: boolean = addingTorrents.has(req.query.hash.toString());
+        // Keys are lowercase: an uppercase hash in the URL must still find the torrent being added
+        const torrentExists: boolean = addingTorrents.has(req.query.hash.toString().toLowerCase());
         if (torrentExists) {
             res.sendStatus(200);
             return;
@@ -145,7 +155,20 @@ export const handleNewTorrent = async (req: Request, res: Response) => {
 
         await createDir(dir);
 
-        const existingTorrent = activeTorrents.get(hash);
+        let existingTorrent = activeTorrents.get(hash);
+        if (!existingTorrent && client) {
+            // Already in the WebTorrent client without being tracked (restored, or left there by
+            // an earlier attempt): adding it again would wait on a torrent that never announces
+            // itself, so the app stayed on the loading screen until another call tracked it.
+            const inClient = client.torrents.find(tor => tor.infoHash.toLowerCase() === hash);
+            if (inClient?.ready) {
+                activeTorrents.set(hash, inClient);
+                existingTorrent = inClient;
+            } else if (inClient) {
+                // Half-added (its details never arrived): start it over
+                await new Promise<void>((resolve) => inClient.destroy({}, () => resolve()));
+            }
+        }
         if (existingTorrent) {
             const videoFile = existingTorrent.files.find(file =>
                 file.name.endsWith('.mp4') || file.name.endsWith('.mkv')
@@ -208,36 +231,54 @@ const addToClient = async (
 ) => {
     if (!client) createClient();
 
-    const torrent = client.torrents.find(tor => tor.infoHash === hash);
+    const torrent = client.torrents.find(tor => tor.infoHash.toLowerCase() === hash);
     if (torrent) {
         console.log('Torrent already in client');
         return new Promise<WebTorrent.Torrent>((resolve, reject) => resolve(torrent));
     }
 
     return new Promise<WebTorrent.Torrent>((resolve, reject) => {
-        let metadataReady = false;
+        // Ready, failed or timed out: whichever comes first wins
+        let settled = false;
         let added: WebTorrent.Torrent | undefined;
-        const METADATA_TIMEOUT_MS = 30000;
-        const metadataTimer = setTimeout(() => {
-            if (metadataReady) return;
-            metadataReady = true;
+        let status: ReturnType<typeof watchTorrentStatus> | null = null;
+
+        const reportStatus = (update: TorrentStatus) => {
+            ioServer.sockets.sockets.get(sid)?.emit('torrentStatus', { hash, ...update });
+        };
+
+        const fail = (reason: TorrentFailureReason, message: string, error: Error) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(metadataTimer);
+            status?.stop();
             added?.destroy();
             activeTorrents.delete(hash);
-            const targetSocket = ioServer.sockets.sockets.get(sid);
-            targetSocket?.emit('torrentError', {
-                hash,
-                message: 'No peers responded with this torrent\'s details. Go back and try another source.',
-            });
-            reject(new Error('Torrent metadata timed out'));
+            ioServer.sockets.sockets.get(sid)?.emit('torrentError', { hash, reason, message });
+            reject(error);
+        };
+
+        reportStatus({ stage: 'starting' });
+
+        // Only until the torrent's details arrive: checking the files of a resumed download
+        // afterwards can take a while and doesn't mean the torrent is dead
+        const metadataTimer = setTimeout(() => {
+            const notFound = !status?.peersSeen();
+            fail(
+                notFound ? 'not-found' : 'timeout',
+                notFound ? TORRENT_NOT_FOUND_MESSAGE : TORRENT_TIMEOUT_MESSAGE,
+                new Error('Torrent metadata timed out')
+            );
         }, METADATA_TIMEOUT_MS);
 
         added = client.add(magnetLink, { path: dir }, (torrent) => {
-            if (metadataReady) {
+            if (settled) {
                 torrent.destroy();
                 return;
             }
-            metadataReady = true;
+            settled = true;
             clearTimeout(metadataTimer);
+            status?.stop();
 
             torrent.on("error", (torrentErr) => {
                 console.error("Torrent Error:", torrentErr);
@@ -252,6 +293,7 @@ const addToClient = async (
                 const targetSocket = ioServer.sockets.sockets.get(sid);
                 targetSocket?.emit('torrentError', {
                     hash,
+                    reason: 'no-video' satisfies TorrentFailureReason,
                     message: 'This torrent has no playable video file. Go back and try another source.',
                 });
                 reject(new Error('Video file not found'));
@@ -275,6 +317,8 @@ const addToClient = async (
 
             const targetSocket = ioServer.sockets.sockets.get(sid as string);
 
+            reportStatus({ stage: 'ready', name: torrent.name, peers: torrent.numPeers });
+
             if (targetSocket && activeTorrents.has(hash)) {
                 targetSocket.emit('newDownload', {
                     hash,
@@ -285,6 +329,14 @@ const addToClient = async (
             }
 
             resolve(activeTorrents.get(hash) as WebTorrent.Torrent);
+        });
+
+        status = watchTorrentStatus(added, reportStatus);
+        (added as unknown as EventEmitter).once('metadata', () => clearTimeout(metadataTimer));
+        // Errors before the torrent is ready (afterwards, the handler set up above takes them)
+        (added as unknown as EventEmitter).once('error', (err: Error | string) => {
+            const message = typeof err === 'string' ? err : err.message;
+            fail('error', `This torrent couldn't be loaded (${message}). Go back and try another source.`, err instanceof Error ? err : new Error(message));
         });
     });
 }
@@ -866,9 +918,14 @@ export const streamFileByPath = async (req: Request, res: Response) => {
     }
 }
 
+/**
+ * Reads a magnet link's or .torrent file's details (hash, name, IMDb code) without downloading it.
+ * Body: { torrentFilePath, dir, sid?, requestId? }. With sid and requestId, progress is sent to
+ * that socket as 'magnetStatus' events. Errors answer { error, reason }.
+ */
 export const getTorrentData = async (req: Request, res: Response) => {
     try {
-        const { torrentFilePath, dir } = req.body;
+        const { torrentFilePath, dir, sid, requestId } = req.body;
 
         if (!dir) {
             return res.status(400).json({ error: "Stream failed. Please restart the app and try again." });
@@ -892,36 +949,78 @@ export const getTorrentData = async (req: Request, res: Response) => {
             });
         }
 
-        const tempClient = new WebTorrent(); // Just to get hash and title;
-        const METADATA_TIMEOUT_MS = 30000;
-        const metadataTimer = setTimeout(() => {
-            tempClient.destroy();
-            if (!res.headersSent) {
-                res.status(408).json({ error: "No peers responded with this torrent's details." });
+        const reportStatus = (update: TorrentStatus) => {
+            if (!sid || !requestId) return;
+            ioServer.sockets.sockets.get(String(sid))?.emit('magnetStatus', { requestId, ...update });
+        };
+
+        const tempClient = new WebTorrent(); // Only to read the hash and name
+        let finished = false;
+        let status: ReturnType<typeof watchTorrentStatus> | null = null;
+
+        // Marks the lookup as over; false if it already was (answered, failed or cancelled)
+        const finish = () => {
+            if (finished) return false;
+            finished = true;
+            clearTimeout(metadataTimer);
+            status?.stop();
+            return true;
+        };
+        const destroyTempClient = () => {
+            try {
+                tempClient.destroy();
+            } catch (error) {
+                console.error('Failed to destroy the temporary torrent client:', error);
             }
+        };
+        const sendError = (code: number, reason: TorrentFailureReason, error: string) => {
+            if (!finish()) return;
+            destroyTempClient();
+            if (!res.headersSent) res.status(code).json({ error, reason });
+        };
+
+        // The app gave up on the request (dialog cancelled or closed): stop looking
+        res.on('close', () => {
+            if (!res.writableFinished && finish()) destroyTempClient();
+        });
+
+        const metadataTimer = setTimeout(() => {
+            const notFound = !status?.peersSeen();
+            sendError(408, notFound ? 'not-found' : 'timeout', notFound ? TORRENT_NOT_FOUND_MESSAGE : TORRENT_TIMEOUT_MESSAGE);
         }, METADATA_TIMEOUT_MS);
 
-        tempClient.add(torrentFilePath as string, { path: requestedDir }, async (torrent) => {
-            clearTimeout(metadataTimer);
-            if (res.headersSent) {
-                torrent.destroy();
-                return;
-            }
-            torrent.on("error", (torrentErr) => {
-                console.error("Torrent Error:", torrentErr);
-                torrent.destroy();
-                
-                if (!res.headersSent) {
-                    return res.status(500).send(torrentErr);
-                }
-            });
+        // Without these, an unreadable link or file would be an unhandled 'error' event
+        tempClient.on('error', (err) => {
+            console.error('Torrent data - client error:', err);
+            sendError(400, 'invalid', "This magnet link or torrent file couldn't be read. Check it and try again.");
+        });
 
-            const hash = torrent.infoHash.toLowerCase();
-            const title = torrent.name;
-            
+        reportStatus({ stage: 'starting' });
+
+        const added = tempClient.add(String(torrentFilePath), { path: requestedDir });
+        const events = added as unknown as EventEmitter;
+        status = watchTorrentStatus(added, reportStatus);
+
+        events.on('error', (err: Error | string) => {
+            console.error('Torrent data - torrent error:', err);
+            sendError(400, 'invalid', "This magnet link or torrent file couldn't be read. Check it and try again.");
+        });
+
+        // The details are all that's needed: answer as soon as they arrive, before any file is prepared
+        events.once('metadata', async () => {
+            if (finished) return;
+            clearTimeout(metadataTimer);
+            status?.stop();
+            added.pause();
+            added.files.forEach((file) => file.deselect());
+
+            const hash = added.infoHash.toLowerCase();
+            const title = added.name;
+            reportStatus({ stage: 'identifying', name: title, peers: added.numPeers });
+
             // Extract IMDB code from title
             let imdbCode: string | null = extractImdbCodeFromText(title);
-            
+
             // If not found in title, try to search for the movie using YTS API
             if (!imdbCode && title) {
                 try {
@@ -929,13 +1028,13 @@ export const getTorrentData = async (req: Request, res: Response) => {
                     const cleanTitle = title.replace(/\[.*?\]/g, '').replace(/\(.*?\)/g, '').trim();
                     const titleParts = cleanTitle.split(/\s+/);
                     const searchQuery = titleParts.slice(0, 5).join(' '); // Use first 5 words as search query
-                    
+
                     const searchResult = await yts.getMovies({
                         limit: 1,
                         page: 1,
                         query_term: searchQuery
                     });
-                    
+
                     if (searchResult.status === 'ok' && searchResult.data?.movies?.length > 0) {
                         const movie = searchResult.data.movies[0];
                         if (movie.imdb_code) {
@@ -947,17 +1046,17 @@ export const getTorrentData = async (req: Request, res: Response) => {
                     console.error('Error searching for IMDB code:', error);
                 }
             }
-            
-            addingTorrents.set(hash, new Promise((resolve, reject) => resolve(torrent)));
 
-            res.status(200).json({hash, title, imdbCode: imdbCode || undefined});
-
-            addingTorrents.delete(hash);
-            tempClient?.remove(torrent);
+            // Cancelled while the movie was looked up
+            if (!finish()) return;
+            res.status(200).json({ hash, title, imdbCode: imdbCode || undefined });
+            destroyTempClient();
         });
     } catch (error) {
         console.error("General error:", error);
-        res.status(500).send({ error: "Internal server error. Please restart the app and try again." });
+        if (!res.headersSent) {
+            res.status(500).send({ error: "Internal server error. Please restart the app and try again." });
+        }
     }
 }
 

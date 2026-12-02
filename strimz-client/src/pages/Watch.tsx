@@ -133,7 +133,7 @@ const WatchMoviePage = () => {
 
     return videoSrc
         ? <Player src={videoSrc} />
-        : <LoadingScreen hash={hash as string} />;
+        : <LoadingScreen hash={hash as string} onRetry={addTorrent} />;
 }
 
 export default WatchMoviePage;

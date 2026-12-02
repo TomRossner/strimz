@@ -151,8 +151,22 @@ export const getMovieCast = async (imdbCode: string): Promise<CreditsResponse> =
     return data;
 };
 
-export const getTorrentData = async (torrentFilePath: string, dir: string) => {
-    return await axios.post(`${API_URL}/stream/get-torrent-data`, {torrentFilePath, dir});
+type TorrentDataOptions = {
+    /** With requestId, the server sends this socket 'magnetStatus' progress events */
+    sid?: string;
+    requestId?: string;
+    /** Aborting stops the lookup on the server too */
+    signal?: AbortSignal;
+    timeout?: number;
+};
+
+export const getTorrentData = async (torrentFilePath: string, dir: string, options: TorrentDataOptions = {}) => {
+    const { sid, requestId, signal, timeout } = options;
+    return await axios.post<{ hash: string; title: string; imdbCode?: string }>(
+        `${API_URL}/stream/get-torrent-data`,
+        { torrentFilePath, dir, sid, requestId },
+        { signal, timeout }
+    );
 }
 
 type AddNewTorrentProps = {
