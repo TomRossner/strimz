@@ -561,13 +561,18 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         return () => releaseVideo(video);
     }, [isReadyToPlay]);
 
-    useEffect(() => {
+    // A new source starts over, reset while rendering rather than in an effect: an effect also
+    // runs on mount, and a file from disk can fire the preload's canplay before it does. The
+    // effect then undid that, canplay never fired again, and the poster stayed up for good.
+    const [shownSrc, setShownSrc] = useState(src);
+    if (src !== shownSrc) {
+        setShownSrc(src);
         setPlaybackSrc(src || '');
         setActiveFile(null);
         setShowPlayNext(false);
         setIsReadyToPlay(false);
         setPlaybackError('');
-    }, [src]);
+    }
 
     useEffect(() => {
         if (!activeFile || !videoRef.current) return;

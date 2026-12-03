@@ -6,6 +6,9 @@
  */
 export const releaseVideo = (video: HTMLVideoElement | null | undefined) => {
     if (!video) return;
+    // Still in the page: not leaving it. React's StrictMode runs effect cleanups once on mount
+    // without removing anything, and stripping the source then left the video with none.
+    if (video.isConnected) return;
     // Playing in picture-in-picture outlives the page it came from
     if (typeof document !== 'undefined' && document.pictureInPictureElement === video) return;
     try {
