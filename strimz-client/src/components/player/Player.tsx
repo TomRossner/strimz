@@ -546,24 +546,55 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     // The hidden video that loads the start of the movie while the waiting screen shows
     const preloadVideoRef = useRef<HTMLVideoElement>(null);
 
+    // Once the player's video has its metadata: apply the volume and speed, and go back to where
+    // the movie was left. Run by loadedmetadata or, if that came too early, by the check below;
+    // once per source either way, so a later check doesn't seek back.
+    const metadataHandledForRef = useRef<string | null>(null);
+    const handleLoadedMetadataRef = useRef(() => {});
+    handleLoadedMetadataRef.current = () => {
+        const video = videoRef.current;
+        if (!video || metadataHandledForRef.current === video.currentSrc) return;
+        metadataHandledForRef.current = video.currentSrc;
+        const stored = getPlayerPrefs();
+        video.volume = stored.volume / 100;
+        video.playbackRate = stored.playbackRate || 1;
+        if (!activeFile && progressKey) {
+            const cachedPosition = identityHash ? getPlaybackPosition(identityHash) : null;
+            const historyItem = getLibrarySnapshot().history.find((entry) => entry.key === progressKey);
+            const historyPosition = historyItem && historyItem.position > 5 && !isMostlyWatched(historyItem)
+                ? Math.max(0, historyItem.position - 5)
+                : null;
+            const savedPosition = cachedPosition ?? historyPosition;
+            if (savedPosition !== null && savedPosition > 0 && video.duration && savedPosition < video.duration) {
+                video.currentTime = savedPosition;
+            }
+        }
+    };
+
     // Each video stops downloading once it leaves the page (see releaseVideo): the preload when
     // the movie is ready or the source changes, the player's video when the player closes.
     // Captured when set up: by the time a cleanup runs, React has already cleared the refs.
+    // A video starts loading as soon as React creates it, before React puts it in the page, and
+    // React drops the events it fires until then. A file from disk loads that fast: canplay and
+    // loadedmetadata had come and gone, and the poster stayed up for good. So once the video is
+    // in the page, what it already reached is checked here as well as in its event handlers.
     useEffect(() => {
         if (isReadyToPlay) return;
         const preload = preloadVideoRef.current;
+        if (preload?.error) setPlaybackError('This file could not be played.');
+        else if (preload && preload.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) setIsReadyToPlay(true);
         return () => releaseVideo(preload);
     }, [isReadyToPlay, src]);
 
     useEffect(() => {
         if (!isReadyToPlay) return;
         const video = videoRef.current;
+        if (video && video.readyState >= HTMLMediaElement.HAVE_METADATA) handleLoadedMetadataRef.current();
         return () => releaseVideo(video);
     }, [isReadyToPlay]);
 
     // A new source starts over, reset while rendering rather than in an effect: an effect also
-    // runs on mount, and a file from disk can fire the preload's canplay before it does. The
-    // effect then undid that, canplay never fired again, and the poster stayed up for good.
+    // runs on mount, and would undo a canplay that came before it.
     const [shownSrc, setShownSrc] = useState(src);
     if (src !== shownSrc) {
         setShownSrc(src);
@@ -1060,26 +1091,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                                 if (identityHash) updatePlaybackPosition(identityHash, 0);
                                 setShowPlayNext(true);
                             }}
-                            onLoadedMetadata={() => {
-                                const stored = getPlayerPrefs();
-                                if (videoRef.current) {
-                                    videoRef.current.volume = stored.volume / 100;
-                                    videoRef.current.playbackRate = stored.playbackRate || 1;
-                                }
-                                if (videoRef.current && !activeFile && progressKey) {
-                                    const cachedPosition = identityHash ? getPlaybackPosition(identityHash) : null;
-                                    const historyItem = getLibrarySnapshot().history.find((entry) => entry.key === progressKey);
-                                    const historyPosition = historyItem && historyItem.position > 5 && !isMostlyWatched(historyItem)
-                                        ? Math.max(0, historyItem.position - 5)
-                                        : null;
-                                    const savedPosition = cachedPosition ?? historyPosition;
-                                    if (savedPosition !== null && savedPosition > 0 && videoRef.current.duration) {
-                                        if (savedPosition < videoRef.current.duration) {
-                                            videoRef.current.currentTime = savedPosition;
-                                        }
-                                    }
-                                }
-                            }}
+                            onLoadedMetadata={() => handleLoadedMetadataRef.current()}
                             onTimeUpdate={e => throttledHandleTimeUpdate.current?.(e)}
                             onClick={() => {
                                 if (!videoRef.current) return;
