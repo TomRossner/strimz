@@ -20,7 +20,8 @@ import { formatBytesPerSecond, formatBytes } from '@/utils/bytes';
 import { DownloadProgressData } from '@/utils/types';
 import { API_URL } from '@/utils/constants';
 import throttle from 'lodash.throttle';
-import React, { useEffect, useRef, useState, useMemo, ChangeEvent } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo, ChangeEvent } from 'react';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { BsDownload, BsPlayFill, BsTrash } from 'react-icons/bs';
 import { BiChevronDown, BiFolder, BiFolderOpen, BiMoviePlay, BiSearch } from 'react-icons/bi';
 import DownloadProgressCard from '@/components/DownloadProgressCard';
@@ -975,6 +976,16 @@ const DownloadsPage = () => {
         };
     };
 
+    // The download the user asked to delete, waiting for them to confirm
+    const [pendingDelete, setPendingDelete] = useState<{ download: CombinedDownload; displayTitle: string; isCompleted: boolean } | null>(null);
+    const cancelDelete = useCallback(() => setPendingDelete(null), []);
+
+    const confirmDelete = () => {
+        if (!pendingDelete) return;
+        deleteItem(pendingDelete.download, pendingDelete.displayTitle);
+        setPendingDelete(null);
+    };
+
     const deleteItem = (download: CombinedDownload, displayTitle: string) => {
         if (download.hash) {
             clearTorrentHandler(download.hash, `${settings.downloadsFolderPath}/${download.name}`);
@@ -1045,7 +1056,7 @@ const DownloadsPage = () => {
                             </Button>
                             <Button
                                 title={isCompleted ? 'Delete download' : 'Cancel and delete download'}
-                                onClick={() => deleteItem(download, displayTitle)}
+                                onClick={() => setPendingDelete({ download, displayTitle, isCompleted })}
                                 disabled={isPendingVerification}
                                 className='aspect-square bg-transparent text-stone-400 hover:bg-red-500/20 hover:text-red-400'
                             >
@@ -1177,6 +1188,24 @@ const DownloadsPage = () => {
             <PageDescription>All your active and completed downloads in one place. Track progress, and start streaming when ready.</PageDescription>
 
             <BackToTop isVisible={isBackToTopBtnVisible} />
+
+            <ConfirmDialog
+                isOpen={!!pendingDelete}
+                title={pendingDelete?.isCompleted ? 'Delete download?' : 'Cancel and delete download?'}
+                message={
+                    <>
+                        <span className='font-semibold'>{pendingDelete?.displayTitle}</span>
+                        {pendingDelete?.isCompleted
+                            ? ' will be deleted from your computer.'
+                            : ' will stop downloading, and what was downloaded so far will be deleted from your computer.'}
+                        <span className='mt-1 block text-sm text-stone-400'>This can't be undone.</span>
+                    </>
+                }
+                confirmLabel='Delete'
+                destructive
+                onConfirm={confirmDelete}
+                onCancel={cancelDelete}
+            />
 
             <div className='flex flex-col gap-6 lg:w-1/2 md:w-3/4 w-full'>
                 {hasAnyDownloads && (
