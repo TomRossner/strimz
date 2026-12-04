@@ -3,8 +3,11 @@ import { Filters } from "./types";
 
 export const APP_NAME: string = "Strimz";
 
-export const API_URL: string = 'http://localhost:3003/api';
-export const SERVER_URL: string = 'http://localhost:3003';
+// Production builds talk to their own backend port, so they can run alongside dev
+const BACKEND_PORT: number = import.meta.env.PROD ? 3004 : 3003;
+
+export const SERVER_URL: string = `http://localhost:${BACKEND_PORT}`;
+export const API_URL: string = `${SERVER_URL}/api`;
 
 export const WATCH_MOVIE_URL: string = `${API_URL}/stream/`;
 export const MOVIES_FETCH_URL: string = `${API_URL}/movies`;

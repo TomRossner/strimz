@@ -1,7 +1,8 @@
 import { app } from "electron";
 import path from "path";
 
-const BACKEND_PORT = 3003;
+// Packaged builds use their own port, so an installed copy can run alongside a dev session
+const BACKEND_PORT = app.isPackaged ? 3004 : 3003;
 const API_URL = `http://localhost:${BACKEND_PORT}/api`;
 const CLIENT_URL = 'http://localhost:5173';
 const DEFAULT_DOWNLOADS_PATH = path.join(app.getPath('downloads'), 'strimz');
