@@ -4,7 +4,8 @@ import CloseButton from './CloseButton';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { closeModal, openModal } from '../store/modals/modals.slice';
 import { selectMenu } from '../store/modals/modals.selectors';
-import { BsMagnetFill, BsStarFill } from 'react-icons/bs';
+import { BsStarFill } from 'react-icons/bs';
+import MagnetIcon from './MagnetIcon';
 import { MdWatchLater } from 'react-icons/md';
 import { IoSettingsSharp } from 'react-icons/io5';
 import Logo from './Logo';
@@ -65,7 +66,7 @@ const Menu = () => {
     const features = [
         {
             text: "Play from magnet link",
-            icon: <BsMagnetFill />,
+            icon: <MagnetIcon />,
         }
     ]
 
