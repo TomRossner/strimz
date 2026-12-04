@@ -17,8 +17,9 @@ export type MagnetStatusEvent = TorrentStatus & { requestId: string };
 /** 'torrentError' socket event */
 export type TorrentErrorEvent = { hash?: string; reason?: TorrentFailureReason; message?: string };
 
-/** Starting a movie: the steps until its download begins */
-export const STREAM_STEPS = ['Starting', 'Finding peers', 'Getting torrent details', 'Preparing files', 'Starting download'];
+/** Starting a movie: the steps until it plays. The last one runs in the player, while the start of the movie downloads */
+export const STREAM_STEPS = ['Starting', 'Finding peers', 'Getting torrent details', 'Preparing files', 'Starting download', 'Buffering'];
+export const BUFFERING_STEP = STREAM_STEPS.length - 1;
 /** Play from magnet: the steps until the movie can be played */
 export const MAGNET_STEPS = ['Starting', 'Finding peers', 'Getting torrent details', 'Identifying the movie'];
 

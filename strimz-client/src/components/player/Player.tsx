@@ -7,8 +7,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import axios from 'axios';
 import Page from '../Page';
 import Container from '../Container';
-import LoadingIcon from '../LoadingIcon';
-import Progress from '../Progress';
+import LoadingScreen from '../LoadingScreen';
 import { twMerge } from 'tailwind-merge';
 import '../../styles/playbackRangeInput.css';
 import '../../styles/volumeRangeInput.css';
@@ -22,7 +21,6 @@ import ShortcutActionDisplay from './ShortcutActionDisplay';
 import throttle from 'lodash.throttle';
 import { getSubtitleMetadata } from '@/utils/detectLanguage';
 import Subtitles from './Subtitles';
-import BackButton from '../BackButton';
 import { pauseDownload } from '@/services/movies';
 import { openModal } from '@/store/modals/modals.slice';
 import { updatePlaybackPosition, getPlaybackPosition, lookupSavedPoster } from '@/utils/downloadsCache';
@@ -103,6 +101,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     const dispatch = useAppDispatch();
 
     const [isReadyToPlay, setIsReadyToPlay] = useState<boolean>(false);
+    // The playing video's first frame is in: it fades in then
+    const [isVideoShown, setIsVideoShown] = useState<boolean>(false);
     const [playbackError, setPlaybackError] = useState('');
     const [isPlaying, setIsPlaying] = useState<boolean>(false);
 
@@ -590,7 +590,16 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         if (!isReadyToPlay) return;
         const video = videoRef.current;
         if (video && video.readyState >= HTMLMediaElement.HAVE_METADATA) handleLoadedMetadataRef.current();
-        return () => releaseVideo(video);
+        // Same as above for the fade-in: canplay or playing may have come before React listened.
+        // And whatever happens, the video never stays invisible for more than a few seconds.
+        if (video && !video.seeking && (!video.paused || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA)) {
+            setIsVideoShown(true);
+        }
+        const fallback = setTimeout(() => setIsVideoShown(true), 3000);
+        return () => {
+            clearTimeout(fallback);
+            releaseVideo(video);
+        };
     }, [isReadyToPlay]);
 
     // A new source starts over, reset while rendering rather than in an effect: an effect also
@@ -602,6 +611,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         setActiveFile(null);
         setShowPlayNext(false);
         setIsReadyToPlay(false);
+        setIsVideoShown(false);
         setPlaybackError('');
     }
 
@@ -1066,7 +1076,12 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             autoPlay
                             muted={isMuted}
                             lang={subsMetadata?.lang || undefined}
-                            poster={poster || ''}
+                            // No poster: the backdrop is low resolution and sized unlike the movie. The
+                            // video fades in from black on its first frame instead.
+                            onPlaying={() => setIsVideoShown(true)}
+                            onCanPlay={(event) => {
+                                if (!event.currentTarget.seeking) setIsVideoShown(true);
+                            }}
                             onPlayCapture={() => {
                                 if (!isPlaying) setIsPlaying(true);
                             }}
@@ -1103,6 +1118,10 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                                 aspect-video
                                 w-full
                                 mx-auto
+                                transition-opacity
+                                duration-700
+                                ease-out
+                                ${isVideoShown ? 'opacity-100' : 'opacity-0'}
                                 will-change-[cursor]
                                 ${controlsVisible ? 'cursor-default' : 'cursor-none'}
                             `)}
@@ -1197,16 +1216,12 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                     </div>
                 ) : (
                     <div className='relative w-full'>
-                        <BackButton
-                            className='absolute left-1 top-1 z-20'
-                            cb={async () => {
-                                const video = videoRef.current;
-                                if (video) {
-                                    video.pause();
-                                    video.src = "";
-                                    video.load();
-                                }
-
+                        {/* The same screen as while the torrent starts, on its last step, so the wait reads as one */}
+                        <LoadingScreen
+                            hash={hash}
+                            phase='buffering'
+                            playbackError={playbackError}
+                            onBack={async () => {
                                 dispatch(setAvailableSubtitlesLanguages([]));
                                 dispatch(setLanguageFiles({}));
                                 dispatch(setSubtitleLang(null));
@@ -1242,30 +1257,19 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                                 }
                             }}
                         />
-                        <div style={{ backgroundImage: `url(${poster})` }} className={`my-auto bg-cover aspect-video bg-center relative w-full flex items-center bg-black justify-center`}>
-                            <div className="flex relative items-center justify-center rounded-full aspect-square z-30">
-                                {playbackError ? (
-                                    <p className='text-amber-300 text-lg text-center px-6'>{playbackError}</p>
-                                ) : (
-                                    <>
-                                        {hash && <Progress progressOnly hash={hash as string} />}
-                                        <LoadingIcon size={70} />
-                                    </>
-                                )}
-                            </div>
 
-                            <video
-                                autoPlay
-                                muted
-                                playsInline
-                                preload='auto'
-                                ref={preloadVideoRef}
-                                src={src || undefined}
-                                onCanPlay={() => setIsReadyToPlay(true)}
-                                onError={() => setPlaybackError('This file could not be played.')}
-                                className='absolute inset-0 h-full w-full opacity-0 pointer-events-none'
-                            />
-                        </div>
+                        {/* Loads the start of the movie, unseen, until the browser can play it */}
+                        <video
+                            autoPlay
+                            muted
+                            playsInline
+                            preload='auto'
+                            ref={preloadVideoRef}
+                            src={src || undefined}
+                            onCanPlay={() => setIsReadyToPlay(true)}
+                            onError={() => setPlaybackError('This file could not be played.')}
+                            className='absolute inset-0 h-full w-full opacity-0 pointer-events-none'
+                        />
                     </div>
                 )}
             </Container>
