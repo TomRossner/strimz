@@ -7,6 +7,7 @@ import { selectQuery } from '@/store/movies/movies.selectors';
 import { openModal } from '@/store/modals/modals.slice';
 import { getLibrarySnapshot, isMostlyWatched, recordWatchProgress, subscribeLibrary, WatchHistoryItem } from '@/services/library';
 import { getMovieSuggestions } from '@/services/suggestions';
+import { getMoviesByIds } from '@/services/movies';
 import axios from 'axios';
 import { API_URL } from '@/utils/constants';
 import { posterForWatch } from '@/utils/downloadsCache';
@@ -282,8 +283,21 @@ export const BecauseYouWatched = () => {
         setBecauseTitle(item.title);
         try {
             const response = await getMovieSuggestions(item.movie.id);
-            const movies = response.data?.data?.movies || response.data?.movies || [];
-            setBecause((movies as Record<string, unknown>[]).map(toMovie));
+            const movies = ((response.data?.data?.movies || response.data?.movies || []) as Record<string, unknown>[]).map(toMovie);
+            setBecause(movies);
+            // Suggestions are partial records with no large cover, which the movie dialog shows,
+            // so swap in the full details the library uses
+            if (!movies.length) return;
+            const full = await getMoviesByIds(movies.map((movie) => movie.id)).catch((error) => {
+                console.error(error);
+                return null;
+            });
+            if (!full) return;
+            const byId = new Map(((full.data?.movies ?? []) as Record<string, unknown>[]).map((movie) => [String(movie.id), toMovie(movie)]));
+            setBecause(movies.map((movie) => {
+                const match = byId.get(movie.id);
+                return match ? { ...match, genres: match.genres.length ? match.genres : movie.genres } : movie;
+            }));
         } catch (error) {
             console.error(error);
             setBecause([]);
