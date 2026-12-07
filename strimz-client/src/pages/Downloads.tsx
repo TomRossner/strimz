@@ -403,7 +403,8 @@ const DownloadsPage = () => {
                 hash: download.hash,
                 title: cachedInfo?.title || download.title,
                 name: download.name,
-                slug: cachedInfo?.slug || download.slug,
+                // A magnet-link download has no catalogue slug: its stream page uses the hash
+                slug: cachedInfo?.slug || download.slug || download.hash,
                 isActive: true, // From backend, so it's active
                 isFileOnly: false,
                 filePath: filePath,
@@ -448,7 +449,7 @@ const DownloadsPage = () => {
                 hash: pending.hash,
                 title: cachedInfo?.title || pending.title,
                 name: folder,
-                slug: cachedInfo?.slug || pending.slug,
+                slug: cachedInfo?.slug || pending.slug || pending.hash,
                 isActive: true,
                 isFileOnly: false,
                 isPendingVerification: false,
@@ -511,7 +512,7 @@ const DownloadsPage = () => {
                 hash: cachedInfo.hash,
                 title: cachedInfo.title,
                 name: matchingFolder || cachedInfo.title,
-                slug: cachedInfo.slug,
+                slug: cachedInfo.slug || cachedInfo.hash,
                 isActive: false, // Not in backend, so not active
                 isFileOnly: false,
                 filePath: filePath,
@@ -814,17 +815,13 @@ const DownloadsPage = () => {
             return;
         }
 
-        // For in-progress downloads, play via stream
-        if (!slug) {
-            // For downloads-in-progress that don't have slug yet, we might still be able to play
-            // if they're active torrents. Let's try with a generic slug or wait for it.
-            console.warn('Slug not available for download, attempting to play anyway');
-        }
-        
+        // For in-progress downloads, play via stream. Without a catalogue slug (a magnet-link
+        // download), the hash stands in for it, as when it was first played.
+        const streamSlug = slug || hash;
         const res = await playTorrent(hash);
-        if (res.status === 200 && slug) {
+        if (res.status === 200) {
             const image = background_image || lookupSavedPoster(title, hash);
-            navigate(`/stream/${slug}?hash=${hash}&title=${title}&poster=${encodeURIComponent(image)}&cover=${encodeURIComponent(image)}`, {
+            navigate(`/stream/${streamSlug}?hash=${hash}&title=${encodeURIComponent(title)}&poster=${encodeURIComponent(image)}&cover=${encodeURIComponent(image)}`, {
                 state: {
                     from: '/downloads'
                 }
@@ -1235,8 +1232,8 @@ const DownloadsPage = () => {
                         {hasHash && download.hash && !isFindingPeers && !isStopped && (
                             <Button
                                 onClick={() => handlePlay(download.slug, download.hash, download.title, '', download.filePath, download.name)}
-                                disabled={!download.slug || isPendingVerification}
-                                title={!download.slug ? 'Slug not available yet' : (isCompleted ? 'Watch now' : 'Continue stream')}
+                                disabled={isPendingVerification}
+                                title={isCompleted ? 'Watch now' : 'Continue stream'}
                                 className='gap-1.5 bg-blue-600 px-3 text-sm font-medium text-white hover:bg-blue-500'
                             >
                                 <BsPlayFill />
