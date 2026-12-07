@@ -23,8 +23,9 @@ import { API_URL } from '@/utils/constants';
 import throttle from 'lodash.throttle';
 import React, { useCallback, useEffect, useRef, useState, useMemo, ChangeEvent } from 'react';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import PosterPlaceholder from '@/components/PosterPlaceholder';
 import { BsDownload, BsPlayFill, BsTrash } from 'react-icons/bs';
-import { BiChevronDown, BiFolder, BiFolderOpen, BiMoviePlay, BiSearch } from 'react-icons/bi';
+import { BiChevronDown, BiFolder, BiFolderOpen, BiSearch } from 'react-icons/bi';
 import DownloadProgressCard from '@/components/DownloadProgressCard';
 import QualityBadge from '@/components/QualityBadge';
 import { qualityFromName, qualityTier } from '@/utils/qualities';
@@ -1118,9 +1119,7 @@ const DownloadsPage = () => {
                             className='aspect-[2/3] w-[72px] md:w-[96px] rounded-sm object-cover shadow-md'
                         />
                     ) : (
-                        <div className='flex aspect-[2/3] w-[72px] md:w-[96px] items-center justify-center rounded-sm bg-stone-900 text-3xl text-stone-600'>
-                            <BiMoviePlay />
-                        </div>
+                        <PosterPlaceholder className='w-[72px] md:w-[96px]' />
                     )}
                 </div>
 

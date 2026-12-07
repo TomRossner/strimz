@@ -3,6 +3,7 @@ import { BiChevronDown, BiChevronLeft, BiChevronRight } from 'react-icons/bi';
 import MovieCard, { Movie } from './MovieCard';
 import { useAppSelector } from '../store/hooks';
 import { selectQuery } from '../store/movies/movies.selectors';
+import PosterPlaceholder from './PosterPlaceholder';
 import { HORIZONTAL_SCROLLER_CLASS, useHorizontalDragScroll } from './useHorizontalDragScroll';
 
 const CARD_CLASS = 'shrink-0 w-[120px] sm:w-[140px] md:w-[160px]';
@@ -68,10 +69,7 @@ const MovieCarousel = ({ title, movies, isLoading = false, collapsible = false, 
         {isExpanded && isLoading ? (
           <div className="flex gap-3 overflow-hidden px-2 py-2">
             {Array.from({ length: 6 }, (_, index) => (
-              <div
-                key={index}
-                className={`${CARD_CLASS} aspect-[2/3] animate-pulse rounded-sm bg-stone-700`}
-              />
+              <PosterPlaceholder key={index} loading className={`${CARD_CLASS} text-4xl`} />
             ))}
           </div>
         ) : isExpanded ? (
