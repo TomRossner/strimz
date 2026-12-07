@@ -1,23 +1,135 @@
 import BackButton from '@/components/BackButton';
+import BackToTop from '@/components/BackToTop';
 import Button from '@/components/Button';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import Container from '@/components/Container';
-import Dialog from '@/components/Dialog';
 import Page from '@/components/Page';
 import PageDescription from '@/components/PageDescription';
 import PageTitle from '@/components/PageTitle';
+import QualityBadge from '@/components/QualityBadge';
+import { resumeItem } from '@/utils/resumeWatch';
 import { clearHistory, getLibrarySnapshot, isMostlyWatched, removeHistoryItem, subscribeLibrary, WatchHistoryItem } from '@/services/library';
 import { useAppDispatch } from '@/store/hooks';
 import { openModal } from '@/store/modals/modals.slice';
 import { setSelectedMovie } from '@/store/movies/movies.slice';
-import { API_URL } from '@/utils/constants';
 import { posterForWatch } from '@/utils/downloadsCache';
+import { releaseTitle } from '@/utils/downloadPoster';
 import { formatTime } from '@/utils/formatTime';
 import { watchedQuality } from '@/utils/qualities';
-import QualityBadge from '@/components/QualityBadge';
-import React, { useState, useSyncExternalStore } from 'react';
-import { BsPlayFill, BsTrash } from 'react-icons/bs';
-import { RxCross2 } from 'react-icons/rx';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { BsArrowCounterclockwise, BsInfoCircle, BsPlayFill, BsTrash } from 'react-icons/bs';
+import { BiMoviePlay } from 'react-icons/bi';
 import { useNavigate } from 'react-router-dom';
+
+/** The same columns as the library's movie grid */
+const GRID_CLASS = 'grid grid-cols-3 xs:grid-cols-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 2xl:grid-cols-8 gap-3 w-full';
+
+const displayTitleOf = (item: WatchHistoryItem) => (
+    item.kind === 'episode'
+        ? item.title
+        : (item.movie?.title || releaseTitle(item.title).title || item.title)
+);
+
+type HistoryCardProps = {
+    item: WatchHistoryItem;
+    onPlay: (item: WatchHistoryItem, fromStart: boolean) => void;
+    onDetails: (item: WatchHistoryItem) => void;
+    onRemove: (item: WatchHistoryItem) => void;
+};
+
+const HistoryCard = ({ item, onPlay, onDetails, onRemove }: HistoryCardProps) => {
+    const watched = isMostlyWatched(item);
+    const isEpisode = item.kind === 'episode';
+    const poster = posterForWatch(item);
+    const quality = watchedQuality(item);
+    const title = displayTitleOf(item);
+    const progress = item.duration > 0 ? Math.min(100, (item.position / item.duration) * 100) : 0;
+    const actionLabel = watched ? 'Watch again' : 'Resume';
+
+    const subtitle = watched
+        ? ['Watched', item.year].filter(Boolean).join(' · ')
+        : item.duration > 0
+            ? `${formatTime(item.position)} / ${formatTime(item.duration)}`
+            : item.position > 0 ? `${formatTime(item.position)} in` : 'In progress';
+
+    return (
+        <div className={`group flex min-w-0 flex-col ${isEpisode ? 'col-span-2' : ''}`}>
+            <div className={`relative overflow-hidden rounded-sm bg-stone-800 transition-transform duration-150 group-hover:scale-[1.03] ${isEpisode ? 'aspect-video' : 'aspect-[2/3]'}`}>
+                <button
+                    type='button'
+                    onClick={() => onPlay(item, watched)}
+                    title={`${actionLabel} ${title}`}
+                    aria-label={`${actionLabel} ${title}`}
+                    className='absolute inset-0 cursor-pointer'
+                >
+                    {poster ? (
+                        <img src={poster} alt='' className='h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100' />
+                    ) : (
+                        <span className='flex h-full w-full items-center justify-center text-4xl text-stone-600'>
+                            <BiMoviePlay />
+                        </span>
+                    )}
+                    <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
+                        <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
+                            {watched
+                                ? <BsArrowCounterclockwise className='text-2xl' />
+                                : <BsPlayFill className='ml-0.5 text-3xl' />}
+                        </span>
+                    </span>
+                </button>
+
+                {quality && <QualityBadge quality={quality} className='pointer-events-none absolute z-10 top-1.5 right-1.5' />}
+                {watched && (
+                    <span className='pointer-events-none absolute z-10 top-1.5 left-1.5 select-none rounded-sm border border-green-400 bg-black/70 px-1.5 py-0.5 text-xs font-semibold uppercase leading-none tracking-wide text-green-300 backdrop-blur-sm'>
+                        Watched
+                    </span>
+                )}
+
+                {/* Shown on hover, out of the way of the badges */}
+                <div className='absolute z-10 bottom-2 right-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'>
+                    {item.movie && (
+                        <Button
+                            onClick={() => onDetails(item)}
+                            title='Details'
+                            aria-label={`Details of ${title}`}
+                            className='aspect-square h-7 w-7 bg-black/70 p-0 text-sm hover:bg-stone-700'
+                        >
+                            <BsInfoCircle />
+                        </Button>
+                    )}
+                    <Button
+                        onClick={() => onRemove(item)}
+                        title='Remove from history'
+                        aria-label={`Remove ${title} from history`}
+                        className='aspect-square h-7 w-7 bg-black/70 p-0 text-sm hover:bg-red-500/30 hover:text-red-300'
+                    >
+                        <BsTrash />
+                    </Button>
+                </div>
+
+                {!watched && item.duration > 0 && (
+                    <span className='pointer-events-none absolute bottom-0 left-0 right-0 z-10 h-1 bg-black/60'>
+                        <span className='block h-full bg-blue-500' style={{ width: `${progress}%` }} />
+                    </span>
+                )}
+            </div>
+
+            {/* Always two lines tall, so the rows below line up on every card */}
+            <p className='mt-1.5 min-h-10 text-sm leading-5 text-white line-clamp-2' title={title}>{title}</p>
+            <p className='truncate text-xs text-stone-400'>
+                {subtitle}
+                {isEpisode ? ' · Episode' : ''}
+            </p>
+            <Button
+                onClick={() => onPlay(item, watched)}
+                className={`mt-2 w-full gap-1.5 text-sm font-medium text-white ${watched ? 'bg-stone-700 hover:bg-stone-600' : 'bg-blue-600 hover:bg-blue-500'}`}
+            >
+                {watched ? <BsArrowCounterclockwise /> : <BsPlayFill />}
+                {actionLabel}
+            </Button>
+        </div>
+    );
+};
 
 const HistoryPage = () => {
     const navigate = useNavigate();
@@ -25,48 +137,49 @@ const HistoryPage = () => {
     const { history } = useSyncExternalStore(subscribeLibrary, getLibrarySnapshot);
     const [confirmClear, setConfirmClear] = useState(false);
     const [pendingRemove, setPendingRemove] = useState<WatchHistoryItem | null>(null);
-    const confirmOpen = confirmClear || pendingRemove !== null;
+    const [isBackToTopBtnVisible, setIsBackToTopBtnVisible] = useState(false);
 
-    const closeConfirm = () => {
+    useEffect(() => {
+        const handleScroll = () => setIsBackToTopBtnVisible(window.scrollY > (window.screenY + 800));
+        window.addEventListener('scroll', handleScroll);
+        return () => window.removeEventListener('scroll', handleScroll);
+    }, []);
+
+    const closeConfirm = useCallback(() => {
         setConfirmClear(false);
         setPendingRemove(null);
+    }, []);
+
+    const play = (item: WatchHistoryItem, fromStart: boolean) => resumeItem(item, dispatch, navigate, { fromStart });
+
+    const showDetails = (item: WatchHistoryItem) => {
+        if (!item.movie) return;
+        dispatch(setSelectedMovie(item.movie));
+        dispatch(openModal('movie'));
     };
 
-    const resume = (item: WatchHistoryItem) => {
-        if (item.movie) {
-            dispatch(setSelectedMovie(item.movie));
-        }
-        if (item.slug && item.hash) {
-            const params = new URLSearchParams({
-                hash: item.hash,
-                title: item.title,
-            });
-            if (item.poster) params.set('poster', item.poster);
-            if (item.kind === 'episode') {
-                params.set('kind', 'episode');
-                params.set('watchKey', item.key);
-            }
-            navigate(`/stream/${item.slug}?${params.toString()}`, {
-                state: item.kind === 'episode' ? { from: '/tv' } : undefined,
-            });
-            return;
-        }
-        if (item.fileName) {
-            const streamUrl = `${API_URL}/stream/file/stream?path=${encodeURIComponent(item.fileName)}`;
-            const params = new URLSearchParams({
-                src: streamUrl,
-                title: item.title,
-            });
-            if (item.poster) params.set('poster', item.poster);
-            // Movies keep their torrent hash so resuming from disk updates the same history entry
-            if (item.hash && item.kind !== 'episode') params.set('downloadHash', item.hash.toLowerCase());
-            navigate(`/watch-file?${params.toString()}`);
-            return;
-        }
-        if (item.movie) {
-            dispatch(openModal('movie'));
-        }
-    };
+    const inProgress = history.filter((item) => !isMostlyWatched(item));
+    const watched = history.filter((item) => isMostlyWatched(item));
+
+    const section = (title: string, items: WatchHistoryItem[]) => items.length > 0 && (
+        <section className='mb-6 w-full' aria-label={title}>
+            <div className='mb-3 flex items-center gap-2'>
+                <h2 className='text-xl font-semibold text-white'>{title}</h2>
+                <span className='rounded-full bg-stone-800 px-2 py-0.5 text-xs text-stone-400'>{items.length}</span>
+            </div>
+            <div className={GRID_CLASS}>
+                {items.map((item) => (
+                    <HistoryCard
+                        key={item.key}
+                        item={item}
+                        onPlay={play}
+                        onDetails={showDetails}
+                        onRemove={setPendingRemove}
+                    />
+                ))}
+            </div>
+        </section>
+    );
 
     return (
         <Page>
@@ -81,86 +194,39 @@ const HistoryPage = () => {
                         </Button>
                     )}
                 </PageTitle>
-                <PageDescription>Movies and episodes you have started.</PageDescription>
+                <PageDescription>Movies and episodes you have started. Pick up where you left off, or watch a favorite again.</PageDescription>
+
+                <BackToTop isVisible={isBackToTopBtnVisible} />
 
                 {history.length === 0 ? (
-                    <p className='text-xl font-semibold text-stone-700 text-center mt-10'>Nothing played yet</p>
+                    <div className='flex w-full flex-col items-center gap-2 rounded-md border border-dashed border-stone-700 py-12 text-center'>
+                        <BiMoviePlay className='text-3xl text-stone-600' />
+                        <p className='font-medium text-stone-300'>Nothing played yet</p>
+                        <p className='text-sm text-stone-500'>Movies you watch appear here, so you can come back to them.</p>
+                    </div>
                 ) : (
-                    <ul className='flex flex-col gap-2 w-full'>
-                        {history.map((item) => {
-                            const poster = posterForWatch(item);
-                            const quality = watchedQuality(item);
-                            return (
-                            <li key={item.key} className='flex gap-3 items-center bg-stone-800 p-2 rounded-sm'>
-                                {poster && (
-                                    <img src={poster} alt='' className={`object-cover rounded-sm ${item.kind === 'episode' ? 'h-12 w-20' : 'w-12 aspect-[2/3]'}`} />
-                                )}
-                                <div className='grow min-w-0'>
-                                    {/* The tag beside the title, not in it, so a long title can't cut it off */}
-                                    <div className='flex min-w-0 items-center gap-2'>
-                                        <p className='text-white truncate' title={item.title}>{item.title}</p>
-                                        {quality && <QualityBadge quality={quality} />}
-                                    </div>
-                                    <p className='text-xs text-stone-400'>
-                                        {isMostlyWatched(item) ? 'Watched' : item.duration ? `${formatTime(item.position)} / ${formatTime(item.duration)}` : 'In progress'}
-                                        {item.kind === 'episode' ? ' · Episode' : ''}
-                                    </p>
-                                </div>
-                                <Button onClick={() => resume(item)} className='gap-1.5 bg-blue-500 hover:bg-blue-400 text-sm'>
-                                    <BsPlayFill />
-                                    Resume
-                                </Button>
-                                <Button
-                                    onClick={() => setPendingRemove(item)}
-                                    title='Remove from history'
-                                    aria-label={`Remove ${item.title} from history`}
-                                    className='aspect-square bg-stone-700 text-sm hover:bg-red-500/20 hover:text-red-400'
-                                >
-                                    <BsTrash />
-                                </Button>
-                            </li>
-                            );
-                        })}
-                    </ul>
+                    <>
+                        {section('Continue watching', inProgress)}
+                        {section('Watched', watched)}
+                    </>
                 )}
             </Container>
-            {confirmOpen && (
-                <button
-                    type='button'
-                    aria-label='Close'
-                    className='fixed inset-0 z-20 cursor-pointer bg-black/40 backdrop-blur-sm'
-                    onClick={closeConfirm}
-                />
-            )}
-            <Dialog
-                isOpen={confirmOpen}
-                size='small'
-                title={confirmClear ? 'Clear history' : 'Remove from history'}
-                className='z-30 flex-col px-2'
-            >
-                <p className='px-2 text-white'>
-                    {confirmClear
-                        ? 'Are you sure you want to delete your watch history?'
-                        : `Are you sure you want to remove ${pendingRemove?.title} from your watch history?`}
-                </p>
-                <div className='flex w-full justify-end gap-2 py-2'>
-                    <Button onClick={closeConfirm} className='gap-1.5 bg-stone-800'>
-                        <RxCross2 />
-                        Cancel
-                    </Button>
-                    <Button
-                        onClick={() => {
-                            if (confirmClear) clearHistory();
-                            else if (pendingRemove) removeHistoryItem(pendingRemove.key);
-                            closeConfirm();
-                        }}
-                        className='gap-1.5 bg-red-700 hover:bg-red-600'
-                    >
-                        <BsTrash />
-                        {confirmClear ? 'Delete history' : 'Remove'}
-                    </Button>
-                </div>
-            </Dialog>
+
+            <ConfirmDialog
+                isOpen={confirmClear || pendingRemove !== null}
+                title={confirmClear ? 'Clear history?' : 'Remove from history?'}
+                message={confirmClear
+                    ? 'Your whole watch history will be deleted.'
+                    : <><span className='font-semibold'>{pendingRemove ? displayTitleOf(pendingRemove) : ''}</span> will be removed from your watch history.</>}
+                confirmLabel={confirmClear ? 'Delete history' : 'Remove'}
+                destructive
+                onConfirm={() => {
+                    if (confirmClear) clearHistory();
+                    else if (pendingRemove) removeHistoryItem(pendingRemove.key);
+                    closeConfirm();
+                }}
+                onCancel={closeConfirm}
+            />
         </Page>
     );
 };

@@ -94,6 +94,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     // which turns on streaming: socket progress, pausing the torrent...). Keying the watch progress
     // by that hash keeps one history entry per movie, whether it is streamed or played from disk.
     const downloadHash = searchParams.get('downloadHash');
+    // "Watch again": start at the beginning instead of where the movie was left
+    const fromStart = searchParams.get('fromStart') === '1';
     const identityHash = (hash || downloadHash)?.toLowerCase() || null;
     const progressKey = (isEpisode && watchKey) ? watchKey : (identityHash || (filePath ? `file:${filePath}` : ''));
     const { slug } = useParams();
@@ -558,7 +560,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         const stored = getPlayerPrefs();
         video.volume = stored.volume / 100;
         video.playbackRate = stored.playbackRate || 1;
-        if (!activeFile && progressKey) {
+        if (!activeFile && progressKey && !fromStart) {
             const cachedPosition = identityHash ? getPlaybackPosition(identityHash) : null;
             const historyItem = getLibrarySnapshot().history.find((entry) => entry.key === progressKey);
             const historyPosition = historyItem && historyItem.position > 5 && !isMostlyWatched(historyItem)
