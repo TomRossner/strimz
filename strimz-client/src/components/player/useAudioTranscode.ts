@@ -160,9 +160,9 @@ export const useAudioTranscode = (
 
             offset = streamStart;
             catchUpTo = target - streamStart;
-            const wasPaused = video.paused;
+            const shouldPlay = wantsToPlay;
             // Loading resets the speed and, with autoplay, would play a paused video
-            video.autoplay = !wasPaused;
+            video.autoplay = shouldPlay;
             video.addEventListener('loadedmetadata', () => {
                 if (disposed || id !== jumpId) return;
                 setNativeRate(video, userRate);
@@ -174,8 +174,16 @@ export const useAudioTranscode = (
                 start: target.toFixed(3),
                 audio: String(audioIndex),
             })}`;
-            if (!wasPaused) video.play().catch(() => {});
+            if (shouldPlay) video.play().catch(() => {});
         };
+
+        // Whether the video should be playing. Not video.paused: before it first starts (still
+        // buffering, which is usually when the switch happens) a video that is about to autoplay
+        // is paused too, and switching then left it paused. Swapping the source fires no pause
+        // event, so these follow the user (and the end of the movie) only.
+        let wantsToPlay = !(video.paused && video.played.length > 0);
+        const onPlay = () => { wantsToPlay = true; };
+        const onPause = () => { wantsToPlay = false; };
 
         const onError = () => {
             // Only the converted stream's errors: the original video's are the player's business
@@ -187,6 +195,8 @@ export const useAudioTranscode = (
             jumpId += 1;
             stopCatchUp();
             video.removeEventListener('error', onError);
+            video.removeEventListener('play', onPlay);
+            video.removeEventListener('pause', onPause);
             Reflect.deleteProperty(video, 'currentTime');
             Reflect.deleteProperty(video, 'duration');
             video.autoplay = true;
@@ -212,6 +222,8 @@ export const useAudioTranscode = (
             get: () => duration,
         });
         video.addEventListener('error', onError);
+        video.addEventListener('play', onPlay);
+        video.addEventListener('pause', onPause);
 
         void jump(startAt);
 
