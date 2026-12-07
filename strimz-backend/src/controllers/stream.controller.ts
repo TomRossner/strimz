@@ -24,6 +24,32 @@ export const activeTorrents: Map<string, WebTorrent.Torrent> = new Map();
 export const addingTorrents: Map<string, Promise<WebTorrent.Torrent>> = new Map();
 export const stoppedTorrents = new Set<string>();
 
+/**
+ * Torrents added to the client that are still waiting for their details (looking for peers).
+ * They aren't downloading yet, so they aren't in activeTorrents: kept here so the app can
+ * list them and cancel them. A dead torrent can stay here until it is cancelled.
+ */
+type PendingTorrent = {
+    hash: string;
+    title: string;
+    slug: string;
+    status: TorrentStatus;
+    startedAt: number;
+    cancel: () => void;
+};
+export const pendingTorrents: Map<string, PendingTorrent> = new Map();
+
+/** Tracks a torrent that is waiting for its details. Returns updaters for its status and its removal. */
+const trackPending = (hash: string, title: string, slug: string, cancel: () => void) => {
+    const entry: PendingTorrent = { hash, title, slug, status: { stage: 'starting' }, startedAt: Date.now(), cancel };
+    pendingTorrents.set(hash, entry);
+    return {
+        update: (status: TorrentStatus) => { entry.status = status; },
+        // Only removes this entry, not a newer attempt at the same torrent
+        remove: () => { if (pendingTorrents.get(hash) === entry) pendingTorrents.delete(hash); },
+    };
+};
+
 let maxConcurrentDownloads = 2;
 let maxDownloadBps = -1;
 let maxUploadBps = -1;
@@ -166,7 +192,10 @@ export const handleNewTorrent = async (req: Request, res: Response) => {
                 existingTorrent = inClient;
             } else if (inClient) {
                 // Half-added (its details never arrived): start it over
+                const stale = pendingTorrents.get(hash);
                 await new Promise<void>((resolve) => inClient.destroy({}, () => resolve()));
+                // Its torrent is gone: this only stops watching it
+                stale?.cancel();
             }
         }
         if (existingTorrent) {
@@ -243,19 +272,28 @@ const addToClient = async (
         let added: WebTorrent.Torrent | undefined;
         let status: ReturnType<typeof watchTorrentStatus> | null = null;
 
-        const reportStatus = (update: TorrentStatus) => {
-            ioServer.sockets.sockets.get(sid)?.emit('torrentStatus', { hash, ...update });
-        };
-
         const fail = (reason: TorrentFailureReason, message: string, error: Error) => {
             if (settled) return;
             settled = true;
             clearTimeout(metadataTimer);
             status?.stop();
+            pending.remove();
             added?.destroy();
             activeTorrents.delete(hash);
-            ioServer.sockets.sockets.get(sid)?.emit('torrentError', { hash, reason, message });
+            // The app asked for the cancel itself: nothing to tell it
+            if (reason !== 'cancelled') {
+                ioServer.sockets.sockets.get(sid)?.emit('torrentError', { hash, reason, message });
+            }
             reject(error);
+        };
+
+        const pending = trackPending(hash, title, slug, () => (
+            fail('cancelled', 'The download was cancelled.', new Error('Torrent cancelled'))
+        ));
+
+        const reportStatus = (update: TorrentStatus) => {
+            pending.update(update);
+            ioServer.sockets.sockets.get(sid)?.emit('torrentStatus', { hash, ...update });
         };
 
         reportStatus({ stage: 'starting' });
@@ -279,6 +317,7 @@ const addToClient = async (
             settled = true;
             clearTimeout(metadataTimer);
             status?.stop();
+            pending.remove();
 
             torrent.on("error", (torrentErr) => {
                 console.error("Torrent Error:", torrentErr);
@@ -714,11 +753,12 @@ export const resumeTorrent = (req: Request, res: Response) => {
 }
 
 export const deleteTorrent = async (req: Request, res: Response) => {
-    if (!req.query.dir) return res.sendStatus(400);
-
     const hashParam = req.params.hash;
     const hash = hashParam ? hashParam.toLowerCase() : '';
-    const dir = req.query.dir.toString();
+    // Optional for a torrent: one still looking for peers has no folder yet
+    const dir = req.query.dir ? req.query.dir.toString() : '';
+
+    if (!dir && (!hash || hash === 'file')) return res.sendStatus(400);
     
     // If hash is empty or 'file' (file-only delete), just delete the directory
     if (!hash || hash === 'file') {
@@ -740,6 +780,9 @@ export const deleteTorrent = async (req: Request, res: Response) => {
     // Remove from addingTorrents if present
     addingTorrents.delete(hash);
 
+    // Still looking for peers: stop looking
+    pendingTorrents.get(hash)?.cancel();
+
     if (torrent) {
         const videoFile = getVideoFile(torrent);
         if (videoFile) {
@@ -749,6 +792,12 @@ export const deleteTorrent = async (req: Request, res: Response) => {
         torrent.destroy();
         activeTorrents.delete(hash);
     }
+
+    // Left in the client without being tracked (e.g. a half-added restore): remove it too
+    const untracked = client?.torrents.find(tor => tor.infoHash.toLowerCase() === hash);
+    if (untracked) untracked.destroy();
+
+    if (!dir) return res.sendStatus(200);
 
     // Delete directory from disk
     try {
@@ -1082,7 +1131,18 @@ export const getAllDownloads = async (req: Request, res: Response) => {
             };
         });
 
-        res.status(200).json({downloads});
+        // Added, but still looking for peers: not downloading yet
+        const pending = [...pendingTorrents.values()]
+            .filter((entry) => !activeTorrents.has(entry.hash))
+            .map((entry) => ({
+                hash: entry.hash,
+                title: entry.title,
+                slug: entry.slug,
+                startedAt: entry.startedAt,
+                ...entry.status,
+            }));
+
+        res.status(200).json({ downloads, pending });
     } catch (error) {
         console.error('Error while fetching downloads: ', error);
         res.status(500).send({ error: "Internal server error. Please restart the app and try again." });
@@ -1238,9 +1298,13 @@ export const restoreTorrent = async (req: Request, res: Response) => {
 
         // Add torrent directly to client without waiting for preload
         return new Promise<void>((resolve, reject) => {
+            let restoreStatus: ReturnType<typeof watchTorrentStatus> | null = null;
+            let pending: ReturnType<typeof trackPending> | null = null;
             // Handle duplicate torrent error
             try {
-                client!.add(magnetLink, { path: dir }, (torrent) => {
+                const added = client!.add(magnetLink, { path: dir }, (torrent) => {
+                    restoreStatus?.stop();
+                    pending?.remove();
                     torrent.on("error", (torrentErr) => {
                         // Check if it's a duplicate error
                         const errMsg = (typeof torrentErr === 'string' ? torrentErr : torrentErr?.message || torrentErr?.toString() || '');
@@ -1397,6 +1461,29 @@ export const restoreTorrent = async (req: Request, res: Response) => {
                     }
                     resolve();
                 });
+
+                // Until its details arrive the torrent may look for peers for a long time (or
+                // forever, if nobody shares it): list it as pending so it can be cancelled, and
+                // answer now so the app isn't left waiting on it
+                if (!added.ready) {
+                    pending = trackPending(hashStr, title, slug, () => {
+                        restoreStatus?.stop();
+                        pending?.remove();
+                        added.destroy();
+                        addingTorrents.delete(hashStr);
+                        if (!res.headersSent) res.status(410).json({ message: "Restore cancelled" });
+                        resolve();
+                    });
+                    restoreStatus = watchTorrentStatus(added, (update) => {
+                        pending?.update(update);
+                        targetSocket?.emit('torrentStatus', { hash: hashStr, ...update });
+                    });
+                    (added as unknown as EventEmitter).once('error', () => {
+                        restoreStatus?.stop();
+                        pending?.remove();
+                    });
+                    if (!res.headersSent) res.status(202).json({ message: "Looking for peers" });
+                }
             } catch (addError: any) {
                 // Handle synchronous duplicate errors
                 const errorMsg = addError?.message || addError?.toString() || '';

@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { BsPause, BsPlay } from 'react-icons/bs';
+import { BsPause, BsPlay, BsX } from 'react-icons/bs';
 import { twMerge } from 'tailwind-merge';
 import Button from './Button';
 import { formatBytes, formatBytesPerSecond } from '@/utils/bytes';
@@ -24,7 +24,13 @@ interface DownloadProgressCardProps {
     peers?: number | null;
     /** Milliseconds */
     timeRemaining?: number | null;
+    /** Replaces the status (e.g. "Looking for peers" before the download starts) */
+    status?: string;
+    /** One more line of explanation under the bar */
+    note?: string;
     onTogglePause?: () => void;
+    /** Shows a cancel button */
+    onCancel?: () => void;
     disabled?: boolean;
     className?: string;
 }
@@ -44,12 +50,15 @@ const DownloadProgressCard = ({
     speed = 0,
     peers,
     timeRemaining,
+    status: statusOverride,
+    note,
     onTogglePause,
+    onCancel,
     disabled = false,
     className,
 }: DownloadProgressCardProps) => {
     const percent = Math.min(100, Math.max(0, (progress || 0) * 100));
-    const status = done ? 'Download complete' : queued ? 'Queued' : paused ? 'Paused' : 'Downloading';
+    const status = statusOverride ?? (done ? 'Download complete' : queued ? 'Queued' : paused ? 'Paused' : 'Downloading');
     const isActive = !done && !paused;
 
     return (
@@ -69,6 +78,16 @@ const DownloadProgressCard = ({
                             className='aspect-square h-6 w-6 p-0 hover:bg-stone-700'
                         >
                             {paused ? <BsPlay /> : <BsPause />}
+                        </Button>
+                    )}
+                    {!done && onCancel && (
+                        <Button
+                            title='Cancel download'
+                            onClick={onCancel}
+                            disabled={disabled}
+                            className='aspect-square h-6 w-6 p-0 hover:bg-red-500/20 hover:text-red-400'
+                        >
+                            <BsX className='text-base' />
                         </Button>
                     )}
                 </span>
@@ -98,6 +117,7 @@ const DownloadProgressCard = ({
                     {done ? 'Done' : queued ? 'Queued' : paused ? 'Paused' : formatBytesPerSecond(speed)}
                 </span>
             </div>
+            {note && <p className="text-xs text-stone-400">{note}</p>}
             <p className="text-xs text-stone-500">
                 {peers || 0} peers
                 {timeRemaining && timeRemaining > 0 && isActive

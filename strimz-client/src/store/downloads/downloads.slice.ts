@@ -1,5 +1,6 @@
 import { getAllDownloads, getDownloadedFiles } from '@/services/downloads';
 import { DownloadProgressData } from '@/utils/types';
+import { TorrentStatus } from '@/utils/torrentStatus';
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
 
@@ -15,6 +16,10 @@ interface DownloadsState {
   downloadsError: string | null;
   isLoadingDownloads: boolean;
   downloads: Download[];
+  /** Added, but still looking for peers: not downloading yet */
+  pendingDownloads: PendingDownload[];
+  /** The backend's list has arrived at least once */
+  hasLoadedDownloads: boolean;
   completed: string[];
   downloadedFiles: DownloadedFile[];
   isLoadingDownloadedFiles: boolean;
@@ -26,8 +31,17 @@ export type Download = DownloadProgressData & {
     title: string;
 }
 
+export type PendingDownload = TorrentStatus & {
+    hash: string;
+    title: string;
+    slug: string;
+    startedAt: number;
+}
+
 const initialState: DownloadsState = {
   downloads: [],
+  pendingDownloads: [],
+  hasLoadedDownloads: false,
   completed: [],
   downloadsError: null,
   isLoadingDownloads: false,
@@ -40,8 +54,8 @@ export const fetchAllDownloadsAsync = createAsyncThunk(
     'downloads/fetchAllDownloads',
     async (_, {rejectWithValue}) => {
         try {
-            const {data: {downloads}} = await getAllDownloads();
-            return downloads;
+            const {data: {downloads, pending}} = await getAllDownloads();
+            return { downloads: downloads as Download[], pending: (pending ?? []) as PendingDownload[] };
         } catch (error) {
             return rejectWithValue(error);
         }
@@ -73,6 +87,7 @@ const downloadsSlice = createSlice({
     removeDownload: (state, action: PayloadAction<string>) => {
         const hash = action.payload.toLowerCase();
         state.downloads = state.downloads.filter(d => d.hash.toLowerCase() !== hash);
+        state.pendingDownloads = state.pendingDownloads.filter(d => d.hash.toLowerCase() !== hash);
         state.completed = state.completed.filter(c => c !== hash);
     },
     removeDownloadedFile: (state, action: PayloadAction<string>) => {
@@ -83,13 +98,17 @@ const downloadsSlice = createSlice({
   extraReducers(builder) {
       builder
         .addCase(fetchAllDownloadsAsync.fulfilled, (state, action) => {
-            state.downloads = action.payload;
+            state.downloads = action.payload.downloads;
+            state.pendingDownloads = action.payload.pending;
+            state.hasLoadedDownloads = true;
             state.downloadsError = null;
             state.isLoadingDownloads = false;
         })
         .addCase(fetchAllDownloadsAsync.rejected, (state, action) => {
             state.downloadsError = action.payload as string;
             state.isLoadingDownloads = false;
+            // Nothing more will come: don't leave the page waiting on it
+            state.hasLoadedDownloads = true;
         })
         .addCase(fetchAllDownloadsAsync.pending, (state) => {
             state.isLoadingDownloads = true;

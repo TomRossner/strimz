@@ -21,7 +21,7 @@ export type TorrentStatus = {
 };
 
 /** Why a torrent couldn't be started */
-export type TorrentFailureReason = 'not-found' | 'timeout' | 'invalid' | 'no-video' | 'error';
+export type TorrentFailureReason = 'not-found' | 'timeout' | 'invalid' | 'no-video' | 'error' | 'cancelled';
 
 export const TORRENT_NOT_FOUND_MESSAGE = "No one is sharing this torrent right now: no peers were found. Try again later or choose another source.";
 export const TORRENT_TIMEOUT_MESSAGE = "Peers were found, but none sent the torrent's details in time. Try again.";

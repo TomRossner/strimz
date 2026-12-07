@@ -210,10 +210,9 @@ export const stopSeeding = async (hash: string) => {
     return await axios.post(`${API_URL}/stream/stop-seed/${hash}`);
 }
 
-export const deleteDownload = async (hash: string, dir: string) => {
+/** Without dir, only stops the torrent (one still looking for peers has no folder yet) */
+export const deleteDownload = async (hash: string, dir?: string) => {
     return await axios.delete(`${API_URL}/stream/delete/${hash}`, {
-        params: {
-            dir,
-        }
+        params: dir ? { dir } : {},
     });
 }

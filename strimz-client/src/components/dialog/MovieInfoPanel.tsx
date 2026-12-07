@@ -21,10 +21,13 @@ import { selectSettings } from '@/store/settings/settings.selectors';
 import { downloadSubtitleFromApi } from '@/services/subtitles';
 import { selectAvailableSubtitlesLanguages, selectSubtitleFilePath, selectSubtitleLang, selectLanguageFiles, selectSelectedSubtitleFileId, selectSelectedTorrent } from '@/store/movies/movies.selectors';
 import SubtitlesSelector from './SubtitlesSelector';
-import { addNewTorrent, pauseDownload, playTorrent, resumeDownload } from '@/services/movies';
+import { addNewTorrent, deleteDownload, pauseDownload, playTorrent, resumeDownload } from '@/services/movies';
 import { selectSocket } from '@/store/socket/socket.selectors';
-import { fetchAllDownloadsAsync } from '@/store/downloads/downloads.slice';
-import { getDownloadsCache, saveDownloadPoster } from '@/utils/downloadsCache';
+import { fetchAllDownloadsAsync, fetchDownloadedFilesAsync, removeDownload } from '@/store/downloads/downloads.slice';
+import { selectDownloads, selectPendingDownloads } from '@/store/downloads/downloads.selectors';
+import { getDownloadsCache, removeDownloadInfo, saveDownloadPoster } from '@/utils/downloadsCache';
+import { removeHistoryForDownload } from '@/services/library';
+import { TorrentErrorEvent, TorrentFailureReason, TorrentStatus, TorrentStatusEvent, describeStatus, failureTitle } from '@/utils/torrentStatus';
 import { toOpenSubtitlesCode, getSubtitleMetadata, normalizeLanguageCode } from '@/utils/detectLanguage';
 import { getMovieSuggestions } from '@/services/suggestions';
 import MovieCard from '../MovieCard';
@@ -107,6 +110,16 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
     const languageFiles = useAppSelector(selectLanguageFiles);
     const [isDownloadingSubs, setIsDownloadingSubs] = useState<boolean>(false);
     const [downloadProgress, setDownloadProgress] = useState<DownloadProgressData | null>(null);
+    // Before the download starts: looking for peers, then the torrent's details
+    const [startStatus, setStartStatus] = useState<TorrentStatus | null>(null);
+    // The download couldn't be started (e.g. no one shares the torrent)
+    const [startError, setStartError] = useState<{ reason?: TorrentFailureReason; message: string } | null>(null);
+    // Asking before deleting what was downloaded so far
+    const [isConfirmingCancel, setIsConfirmingCancel] = useState(false);
+    const [isCancelling, setIsCancelling] = useState(false);
+    const [cancelError, setCancelError] = useState<string | null>(null);
+    const activeDownloads = useAppSelector(selectDownloads);
+    const pendingDownloads = useAppSelector(selectPendingDownloads);
     const subtitleLang = useAppSelector(selectSubtitleLang);
     const subtitleFilePath = useAppSelector(selectSubtitleFilePath);
     const selectedSubtitleFileId = useAppSelector(selectSelectedSubtitleFileId);
@@ -383,6 +396,10 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
             saveDownloadPoster(title, poster);
         }
 
+        setStartStatus({ stage: 'starting' });
+        setStartError(null);
+        setIsConfirmingCancel(false);
+
         const res = await addNewTorrent({
             slug,
             hash,
@@ -429,9 +446,79 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
         }
     }
 
+    // Stops the download (also one still looking for peers) and deletes what was downloaded
+    const cancelDownload = async () => {
+        if (!downloadProgress?.hash || isCancelling) return;
+        const downloadHash = downloadProgress.hash;
+        // The torrent's own folder, once known: never the downloads folder itself
+        const folder = downloadProgress.fileName?.trim();
+        setIsCancelling(true);
+        setCancelError(null);
+        try {
+            await deleteDownload(downloadHash, folder && settings.downloadsFolderPath ? `${settings.downloadsFolderPath}/${folder}` : undefined);
+            removeDownloadInfo(downloadHash);
+            removeHistoryForDownload({ hash: downloadHash });
+            dispatch(removeDownload(downloadHash));
+            setDownloadProgress(null);
+            setStartStatus(null);
+            setStartError(null);
+            setIsConfirmingCancel(false);
+            dispatch(fetchAllDownloadsAsync());
+            if (settings.downloadsFolderPath) dispatch(fetchDownloadedFilesAsync(settings.downloadsFolderPath));
+        } catch (error) {
+            console.error('Failed to cancel the download:', error);
+            setIsConfirmingCancel(false);
+            setCancelError("The download couldn't be cancelled. Try again.");
+        } finally {
+            setIsCancelling(false);
+        }
+    }
+
+    // Nothing downloaded yet: cancel at once. Otherwise ask first, as it deletes what was downloaded
+    const requestCancel = () => {
+        if (!downloadProgress) return;
+        if (startStatus || !downloadProgress.downloaded) cancelDownload();
+        else setIsConfirmingCancel(true);
+    }
+
+    const retryDownload = () => {
+        handleDownload().catch((error) => {
+            console.error(error);
+            setStartStatus(null);
+            setStartError({ reason: 'error', message: 'The download could not be started.' });
+        });
+    }
+
     useEffect(() => {
         setDownloadProgress(null);
+        setStartStatus(null);
+        setStartError(null);
+        setIsConfirmingCancel(false);
+        setCancelError(null);
     }, [movie.id]);
+
+    // Reopened while this torrent is downloading, or still looking for peers: show it, so it can be paused or cancelled
+    useEffect(() => {
+        if (downloadProgress || !hash) return;
+        const hashLower = hash.toLowerCase();
+        const pending = pendingDownloads.find((download) => download.hash.toLowerCase() === hashLower);
+        const active = activeDownloads.find((download) => download.hash.toLowerCase() === hashLower && !download.done);
+        if (!pending && !active) return;
+        setDownloadProgress({
+            hash,
+            slug,
+            progress: active?.progress ?? 0,
+            speed: active?.speed ?? 0,
+            peers: active?.peers ?? pending?.peers ?? 0,
+            done: false,
+            downloaded: active?.downloaded ?? 0,
+            timeRemaining: active?.timeRemaining ?? 0,
+            fileName: active?.name || '',
+            paused: active?.paused ?? false,
+            url: '',
+        });
+        setStartStatus(active ? null : pending ?? null);
+    }, [hash, slug, downloadProgress, pendingDownloads, activeDownloads]);
 
     const throttledSetDownloadProgress = useRef(
         throttle((data: DownloadProgressData) => {
@@ -462,17 +549,36 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
 
         const handleProgress = (data: DownloadProgressData) => {
             if (data.hash?.toLowerCase() !== downloadHash) return;
+            setStartStatus(null);
             throttledSetDownloadProgress(data);
+        };
+
+        const handleStatus = (data: TorrentStatusEvent) => {
+            if (data.hash?.toLowerCase() !== downloadHash) return;
+            const { hash: _hash, ...status } = data;
+            void _hash;
+            setStartStatus(status.stage === 'ready' ? null : status);
+        };
+
+        const handleError = (data: TorrentErrorEvent) => {
+            if (data.hash?.toLowerCase() !== downloadHash) return;
+            setStartStatus(null);
+            setStartError({ reason: data.reason, message: data.message || 'The download could not be started.' });
+            dispatch(fetchAllDownloadsAsync());
         };
 
         socket.on('downloadProgress', handleProgress);
         socket.on('downloadDone', handleProgress);
+        socket.on('torrentStatus', handleStatus);
+        socket.on('torrentError', handleError);
         return () => {
             socket.off('downloadProgress', handleProgress);
             socket.off('downloadDone', handleProgress);
+            socket.off('torrentStatus', handleStatus);
+            socket.off('torrentError', handleError);
             throttledSetDownloadProgress.cancel();
         };
-    }, [socket, downloadProgress?.hash, throttledSetDownloadProgress]);
+    }, [socket, downloadProgress?.hash, throttledSetDownloadProgress, dispatch]);
 
     const handleWatchDownloaded = async () => {
         if (!downloadedMovieInfo) return;
@@ -702,18 +808,49 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
                             transition={{ duration: 0.28, ease: 'easeOut' }}
                             className="overflow-hidden"
                         >
-                            <DownloadProgressCard
-                                progress={downloadProgress.progress}
-                                done={downloadProgress.done}
-                                paused={downloadProgress.paused}
-                                label={downloadProgress.fileName}
-                                downloaded={downloadProgress.downloaded}
-                                totalSize={selectedTorrent?.size}
-                                speed={downloadProgress.speed}
-                                peers={downloadProgress.peers}
-                                timeRemaining={downloadProgress.timeRemaining}
-                                onTogglePause={toggleDownload}
-                            />
+                            {startError ? (
+                                <div role='alert' className='flex flex-col gap-1.5 rounded-sm bg-stone-900 px-2 py-2 text-xs'>
+                                    <span className='font-medium text-red-400'>{failureTitle(startError.reason)}</span>
+                                    <span className='text-stone-400'>{startError.message}</span>
+                                    <div className='flex gap-2'>
+                                        <Button onClick={retryDownload} className='bg-stone-700 px-2.5 text-xs text-white hover:bg-stone-600'>
+                                            Try again
+                                        </Button>
+                                        <Button onClick={cancelDownload} disabled={isCancelling} className='bg-transparent px-2.5 text-xs text-stone-300 hover:bg-stone-800'>
+                                            Remove
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : isConfirmingCancel ? (
+                                <div role='alertdialog' className='flex flex-col gap-1.5 rounded-sm bg-stone-900 px-2 py-2 text-xs'>
+                                    <span className='text-white'>Cancel this download? What was downloaded so far will be deleted from your computer.</span>
+                                    <div className='flex justify-end gap-2'>
+                                        <Button onClick={() => setIsConfirmingCancel(false)} className='bg-transparent px-2.5 text-xs text-stone-300 hover:bg-stone-800'>
+                                            Keep downloading
+                                        </Button>
+                                        <Button onClick={cancelDownload} disabled={isCancelling} className='bg-red-600 px-2.5 text-xs text-white hover:bg-red-500'>
+                                            Cancel download
+                                        </Button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <DownloadProgressCard
+                                    progress={downloadProgress.progress}
+                                    done={downloadProgress.done}
+                                    paused={downloadProgress.paused}
+                                    label={startStatus ? undefined : downloadProgress.fileName}
+                                    status={startStatus ? 'Looking for peers' : undefined}
+                                    note={cancelError ?? (startStatus ? describeStatus(startStatus, 'stream') : undefined)}
+                                    downloaded={downloadProgress.downloaded}
+                                    totalSize={selectedTorrent?.size}
+                                    speed={downloadProgress.speed}
+                                    peers={startStatus ? startStatus.peers ?? 0 : downloadProgress.peers}
+                                    timeRemaining={downloadProgress.timeRemaining}
+                                    onTogglePause={startStatus ? undefined : toggleDownload}
+                                    onCancel={requestCancel}
+                                    disabled={isCancelling}
+                                />
+                            )}
                         </motion.div>
                     )}
                 </AnimatePresence>

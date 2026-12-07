@@ -6,9 +6,10 @@ import LoadingIcon from '@/components/LoadingIcon';
 import Page from '@/components/Page';
 import PageDescription from '@/components/PageDescription';
 import PageTitle from '@/components/PageTitle';
-import { deleteDownload, pauseDownload, playTorrent, restoreTorrent, resumeDownload, stopSeeding } from '@/services/movies';
+import { addNewTorrent, deleteDownload, pauseDownload, playTorrent, restoreTorrent, resumeDownload, stopSeeding } from '@/services/movies';
 import { updateDownloadCompletion, removeDownloadInfo, updateDownloadProgress, validateDownloadsCache, rememberDownloadFolder, cacheEntryMatchesFolder } from '@/utils/downloadsCache';
-import { selectCompleted, selectDownloads, selectDownloadedFiles } from '@/store/downloads/downloads.selectors';
+import { selectCompleted, selectDownloads, selectDownloadedFiles, selectPendingDownloads, selectHasLoadedDownloads } from '@/store/downloads/downloads.selectors';
+import { TorrentErrorEvent, TorrentStatus, TorrentStatusEvent, describeStatus } from '@/utils/torrentStatus';
 import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync } from '@/store/downloads/downloads.slice';
 import { getDownloadsCache, getSavedPosters, lookupSavedPoster, saveDownloadPoster, updateCachedPoster, CachedDownloadInfo } from '@/utils/downloadsCache';
 import { findPosterForRelease } from '@/utils/downloadPoster';
@@ -75,6 +76,10 @@ type CombinedDownload = {
     fileSize?: number;
     isPendingVerification?: boolean; // True for cache entries waiting for backend verification
     poster?: string; // Movie poster image URL
+    /** Added on the backend but still looking for peers: nothing is downloading yet */
+    pendingStatus?: TorrentStatus;
+    /** Saved as a download, but the backend isn't running it (it couldn't be started, e.g. no peers) */
+    isStopped?: boolean;
 }
 
 type DownloadGroup = {
@@ -111,6 +116,13 @@ const groupDownloads = (items: CombinedDownload[]): DownloadGroup[] => {
 
 const DownloadsPage = () => {
     const downloads = useAppSelector(selectDownloads);
+    const pendingDownloads = useAppSelector(selectPendingDownloads);
+    const hasLoadedDownloads = useAppSelector(selectHasLoadedDownloads);
+    // In-progress downloads are being handed back to the backend after the app started
+    const [isRestoring, setIsRestoring] = useState(false);
+    // Live status of torrents still looking for peers, by lowercase hash
+    const [liveStatuses, setLiveStatuses] = useState<Record<string, TorrentStatus>>({});
+    const [retrying, setRetrying] = useState<Record<string, boolean>>({});
     const completed = useAppSelector(selectCompleted);
     const downloadedFiles = useAppSelector(selectDownloadedFiles);
     const socket = useAppSelector(selectSocket);
@@ -133,6 +145,11 @@ const DownloadsPage = () => {
         window.addEventListener('scroll', handleBackToTopButton);
         return () => window.removeEventListener('scroll', handleBackToTopButton);
     }, []);
+
+    // The backend's current list, with the torrents still looking for peers
+    useEffect(() => {
+        dispatch(fetchAllDownloadsAsync());
+    }, [dispatch]);
 
     // Fetch downloaded files when component mounts or settings change
     useEffect(() => {
@@ -160,6 +177,7 @@ const DownloadsPage = () => {
         
         // Mark as started immediately to prevent concurrent executions
         hasCompletedInitialRestore = true;
+        setIsRestoring(true);
 
         const restoreInProgressDownloads = async () => {
             try {
@@ -175,6 +193,7 @@ const DownloadsPage = () => {
 
                 // If no in-progress downloads, nothing to do
                 if (inProgressDownloads.length === 0) {
+                    setIsRestoring(false);
                     return;
                 }
 
@@ -271,10 +290,11 @@ const DownloadsPage = () => {
                 // Refetch downloads after restore to get newly restored torrents in the UI
                 // Wait a bit to allow backend to add them to activeTorrents
                 setTimeout(() => {
-                    dispatch(fetchAllDownloadsAsync());
+                    dispatch(fetchAllDownloadsAsync()).finally(() => setIsRestoring(false));
                 }, 1000);
             } catch (error) {
                 console.error('[Downloads] Error in restore function:', error);
+                setIsRestoring(false);
                 // Reset flag on error so we can retry later (after app restart)
                 hasCompletedInitialRestore = false;
             }
@@ -416,13 +436,35 @@ const DownloadsPage = () => {
             }
         });
 
+        // STEP 1b: Torrents the backend is still looking for peers for
+        pendingDownloads.forEach((pending) => {
+            const hashLower = pending.hash.toLowerCase();
+            if (addedHashes.has(hashLower)) return;
+            const cachedInfo = cache[hashLower];
+            // Its folder only if it was downloading before (restored): a new one has none yet
+            const folder = cachedInfo?.name || '';
+            uncompleted.push({
+                hash: pending.hash,
+                title: cachedInfo?.title || pending.title,
+                name: folder,
+                slug: cachedInfo?.slug || pending.slug,
+                isActive: true,
+                isFileOnly: false,
+                isPendingVerification: false,
+                poster: posterForDownload(folder || pending.title, pending.hash, cachedInfo?.poster, savedPosters),
+                pendingStatus: liveStatuses[hashLower] ?? pending,
+            });
+            addedHashes.add(hashLower);
+            if (folder) usedFolderNames.add(folder.toLowerCase());
+        });
+
         // STEP 2: Process cache entries that are NOT in backend downloads
         // These are "pending verification" - show them with loading state
         Object.values(cache).forEach((cachedInfo: CachedDownloadInfo) => {
             const hashLower = cachedInfo.hash.toLowerCase();
             
             // Skip if already added (in backend) or if no hash (will be handled as file-only)
-            if (addedHashes.has(hashLower) || backendHashes.has(hashLower) || !cachedInfo.hash) {
+            if (!cachedInfo.hash || addedHashes.has(hashLower) || backendHashes.has(hashLower)) {
                 return;
             }
 
@@ -458,7 +500,11 @@ const DownloadsPage = () => {
             // For cache entries, use cache's isCompleted status
             // But mark as pending verification if incomplete (waiting for backend to verify)
             const isCompleted = cachedInfo.isCompleted ?? false;
-            const isPendingVerification = !isCompleted; // Only incomplete cache entries are pending
+            // Only while the backend's list (or the restore) hasn't arrived: once it has, an
+            // incomplete download it doesn't know is stopped, and can be retried or deleted
+            const isWaitingForBackend = !hasLoadedDownloads || isRestoring;
+            const isPendingVerification = !isCompleted && isWaitingForBackend;
+            const isStopped = !isCompleted && !isWaitingForBackend;
 
             const downloadItem: CombinedDownload = {
                 hash: cachedInfo.hash,
@@ -470,6 +516,7 @@ const DownloadsPage = () => {
                 filePath: filePath,
                 fileSize: fileSize,
                 isPendingVerification: isPendingVerification,
+                isStopped,
                 poster: posterForDownload(matchingFolder || cachedInfo.title, cachedInfo.hash, cachedInfo.poster, savedPosters),
             };
 
@@ -577,7 +624,7 @@ const DownloadsPage = () => {
 
         return { uncompletedDownloads: uncompleted, completedDownloads: completedList };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [downloads, downloadedFiles, cacheValidationVersion]); // Recalculates when downloads, downloadedFiles, or cache validation changes
+    }, [downloads, pendingDownloads, downloadedFiles, cacheValidationVersion, hasLoadedDownloads, isRestoring, liveStatuses]); // Recalculates when downloads, downloadedFiles, or cache validation changes
 
     // Filter downloads based on search query
     const filteredUncompletedDownloads = useMemo(() => {
@@ -680,7 +727,8 @@ const DownloadsPage = () => {
         await resumeDownload(hash);
     }
 
-    const clearTorrentHandler = async (hash: string, dir: string) => {
+    /** Without dir only the torrent is stopped: one still looking for peers has no folder yet */
+    const clearTorrentHandler = async (hash: string, dir?: string) => {
         try {
             // Delete from backend FIRST (this removes from activeTorrents and deletes directory)
             // Only update state if deletion succeeds
@@ -722,6 +770,31 @@ const DownloadsPage = () => {
             // Don't update state if deletion failed - file still exists
         }
     }
+
+    // A stopped download (it couldn't be started): ask the backend to look for peers again
+    const retryDownload = async (download: CombinedDownload) => {
+        if (!download.hash || !download.slug || !socket?.id || !settings.downloadsFolderPath) return;
+        const hash = download.hash;
+        setRetrying((current) => ({ ...current, [hash]: true }));
+        try {
+            await addNewTorrent({
+                slug: download.slug,
+                hash,
+                title: download.title,
+                dir: settings.downloadsFolderPath,
+                sid: socket.id,
+            });
+            await dispatch(fetchAllDownloadsAsync());
+        } catch (error) {
+            console.error('Error retrying download:', error);
+        } finally {
+            setRetrying((current) => {
+                const next = { ...current };
+                delete next[hash];
+                return next;
+            });
+        }
+    };
 
     const handlePlay = async (slug: string | undefined, hash: string | undefined, title: string, background_image: string, filePath?: string, folderName?: string) => {
         if (!hash) {
@@ -890,6 +963,20 @@ const DownloadsPage = () => {
             dispatch(fetchAllDownloadsAsync());
         }
 
+        const handleTorrentStatus = (data: TorrentStatusEvent) => {
+            if (!data?.hash) return;
+            const { hash, ...status } = data;
+            setLiveStatuses((current) => ({ ...current, [hash.toLowerCase()]: status }));
+        };
+
+        // Couldn't be started (e.g. no peers found): it shows as stopped once the list is refreshed
+        const handleTorrentError = (data: TorrentErrorEvent) => {
+            if (!data?.hash) return;
+            dispatch(fetchAllDownloadsAsync());
+        };
+
+        socket.on('torrentStatus', handleTorrentStatus);
+        socket.on('torrentError', handleTorrentError);
         socket.on('downloadProgress', handleProgress);
         socket.on('downloadDone', (data: DownloadProgressData) => {
             // downloadDone event also triggers handleProgress, which handles completion logic
@@ -902,6 +989,8 @@ const DownloadsPage = () => {
             socket.off('downloadProgress', handleProgress);
             socket.off('downloadDone', handleProgress);
             socket.off('newDownload', handleNewDownload);
+            socket.off('torrentStatus', handleTorrentStatus);
+            socket.off('torrentError', handleTorrentError);
             // Clear any pending fetch timeout
             if (fetchTimeoutRef.current) {
                 clearTimeout(fetchTimeoutRef.current);
@@ -973,11 +1062,13 @@ const DownloadsPage = () => {
             uploadSpeed: live?.uploadSpeed ?? 0,
             isSeeding: Boolean(isCompleted && hasHash && live && !live.paused),
             isPendingVerification: download.isPendingVerification === true,
+            pendingStatus: download.pendingStatus,
+            isStopped: download.isStopped === true,
         };
     };
 
     // The download the user asked to delete, waiting for them to confirm
-    const [pendingDelete, setPendingDelete] = useState<{ download: CombinedDownload; displayTitle: string; isCompleted: boolean } | null>(null);
+    const [pendingDelete, setPendingDelete] = useState<{ download: CombinedDownload; displayTitle: string; isCompleted: boolean; isFindingPeers: boolean } | null>(null);
     const cancelDelete = useCallback(() => setPendingDelete(null), []);
 
     const confirmDelete = () => {
@@ -988,7 +1079,9 @@ const DownloadsPage = () => {
 
     const deleteItem = (download: CombinedDownload, displayTitle: string) => {
         if (download.hash) {
-            clearTorrentHandler(download.hash, `${settings.downloadsFolderPath}/${download.name}`);
+            // Never the downloads folder itself: a torrent with no folder of its own is only stopped
+            const folder = download.name?.trim();
+            clearTorrentHandler(download.hash, folder ? `${settings.downloadsFolderPath}/${folder}` : undefined);
         } else {
             handleDeleteFileOnly(download.name, displayTitle);
         }
@@ -996,8 +1089,10 @@ const DownloadsPage = () => {
 
     const renderDownloadItem = (download: CombinedDownload, isCompleted: boolean) => {
         const view = getItemView(download, isCompleted);
-        const { hasHash, fileOnly, displayTitle, posterUrl, isPendingVerification, quality } = view;
-        const showFileName = !collectionKey(download.name) && download.name !== displayTitle;
+        const { hasHash, fileOnly, displayTitle, posterUrl, isPendingVerification, quality, pendingStatus, isStopped } = view;
+        const showFileName = !!download.name && !collectionKey(download.name) && download.name !== displayTitle;
+        const isFindingPeers = !isCompleted && !!pendingStatus;
+        const isRetrying = !!(download.hash && retrying[download.hash]);
 
         return (
             <div
@@ -1049,14 +1144,14 @@ const DownloadsPage = () => {
                             <Button
                                 title='Open folder'
                                 onClick={() => window.electronAPI.openFolder(`${settings.downloadsFolderPath}/${download.name}`)}
-                                disabled={isPendingVerification}
+                                disabled={isPendingVerification || !download.name}
                                 className='aspect-square bg-transparent text-stone-400 hover:bg-stone-700 hover:text-stone-100'
                             >
                                 <BiFolderOpen />
                             </Button>
                             <Button
-                                title={isCompleted ? 'Delete download' : 'Cancel and delete download'}
-                                onClick={() => setPendingDelete({ download, displayTitle, isCompleted })}
+                                title={isCompleted ? 'Delete download' : isFindingPeers ? 'Cancel download' : 'Cancel and delete download'}
+                                onClick={() => setPendingDelete({ download, displayTitle, isCompleted, isFindingPeers })}
                                 disabled={isPendingVerification}
                                 className='aspect-square bg-transparent text-stone-400 hover:bg-red-500/20 hover:text-red-400'
                             >
@@ -1093,6 +1188,33 @@ const DownloadsPage = () => {
                                 </span>
                             )}
                         </div>
+                    ) : isFindingPeers ? (
+                        <DownloadProgressCard
+                            progress={view.progress}
+                            status='Looking for peers'
+                            note={describeStatus(pendingStatus!, 'stream')}
+                            downloaded={view.downloaded}
+                            totalSize={view.totalSize}
+                            peers={pendingStatus!.peers ?? 0}
+                        />
+                    ) : isStopped ? (
+                        <div className='flex flex-col gap-1.5 rounded-sm bg-stone-900 px-2 py-2 text-xs'>
+                            <span className='font-medium text-amber-400'>Not downloading</span>
+                            <span className='text-stone-400'>
+                                This download couldn't be started, usually because no one is sharing the torrent right now.
+                                Try again, or delete it.
+                            </span>
+                            {download.slug && (
+                                <Button
+                                    onClick={() => retryDownload(download)}
+                                    disabled={isRetrying}
+                                    className='self-start gap-1.5 bg-stone-700 px-2.5 text-xs text-white hover:bg-stone-600'
+                                >
+                                    {isRetrying && <LoadingIcon size={14} className='!opacity-100' />}
+                                    Try again
+                                </Button>
+                            )}
+                        </div>
                     ) : (hasHash || fileOnly) && (
                         <DownloadProgressCard
                             progress={view.progress}
@@ -1111,7 +1233,7 @@ const DownloadsPage = () => {
                     )}
 
                     <div className='mt-auto flex justify-end'>
-                        {hasHash && download.hash && (
+                        {hasHash && download.hash && !isFindingPeers && !isStopped && (
                             <Button
                                 onClick={() => handlePlay(download.slug, download.hash, download.title, '', download.filePath, download.name)}
                                 disabled={!download.slug || isPendingVerification}
@@ -1191,17 +1313,20 @@ const DownloadsPage = () => {
 
             <ConfirmDialog
                 isOpen={!!pendingDelete}
-                title={pendingDelete?.isCompleted ? 'Delete download?' : 'Cancel and delete download?'}
+                title={pendingDelete?.isCompleted ? 'Delete download?' : pendingDelete?.isFindingPeers ? 'Cancel download?' : 'Cancel and delete download?'}
                 message={
                     <>
                         <span className='font-semibold'>{pendingDelete?.displayTitle}</span>
                         {pendingDelete?.isCompleted
                             ? ' will be deleted from your computer.'
-                            : ' will stop downloading, and what was downloaded so far will be deleted from your computer.'}
+                            : pendingDelete?.isFindingPeers
+                                ? ' is still looking for peers. It will stop looking, and be removed from your downloads.'
+                                : ' will stop downloading, and what was downloaded so far will be deleted from your computer.'}
                         <span className='mt-1 block text-sm text-stone-400'>This can't be undone.</span>
                     </>
                 }
-                confirmLabel='Delete'
+                confirmLabel={pendingDelete?.isFindingPeers ? 'Cancel download' : 'Delete'}
+                cancelLabel={pendingDelete?.isFindingPeers ? 'Keep' : 'Cancel'}
                 destructive
                 onConfirm={confirmDelete}
                 onCancel={cancelDelete}
