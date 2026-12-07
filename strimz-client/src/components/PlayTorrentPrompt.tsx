@@ -6,6 +6,7 @@ import { selectExternalTorrent } from '@/store/movies/movies.selectors';
 import Button from './Button';
 import { useNavigate } from 'react-router-dom';
 import { closeModal } from '@/store/modals/modals.slice';
+import { getDownloadInfo, saveDownloadInfo } from '@/utils/downloadsCache';
 import { setExternalTorrent, setAvailableSubtitlesLanguages, setLanguageFiles, setSubtitleLang, setSubtitleFilePath, setSelectedSubtitleFileId, setIsSubtitlesEnabled, setSubtitleDelay, setVttSubtitlesContent } from '@/store/movies/movies.slice';
 
 const PlayTorrentPrompt = () => {
@@ -34,9 +35,25 @@ const PlayTorrentPrompt = () => {
         dispatch(setSubtitleDelay(0));
         dispatch(setVttSubtitlesContent(null));
 
+        // Remember the download, as the movie dialog does: without this, after a restart it isn't
+        // restored, and its partial folder looks like a finished file. No catalogue slug: the hash
+        // stands in for it (the stream page below uses it too).
+        if (!getDownloadInfo(torrent.hash)) {
+            saveDownloadInfo(torrent.hash, {
+                slug: torrent.hash.toLowerCase(),
+                title: torrent.title,
+                quality: '',
+                size: 0,
+                sizeBytes: 0,
+                subtitleFilePath: null,
+                subtitleLang: null,
+                isCompleted: false,
+            });
+        }
+
         dispatch(closeModal('playTorrentPrompt'));
         dispatch(closeModal('error'));
-        navigate(`/stream/${torrent.hash}?hash=${torrent.hash}&title=${torrent.title}`, {
+        navigate(`/stream/${torrent.hash}?hash=${torrent.hash}&title=${encodeURIComponent(torrent.title)}`, {
             state: {
                 from: 'external'
             }
