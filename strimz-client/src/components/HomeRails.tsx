@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BsPlayFill } from 'react-icons/bs';
+import { BiChevronLeft, BiChevronRight } from 'react-icons/bi';
+import { HORIZONTAL_SCROLLER_CLASS, useHorizontalDragScroll } from './useHorizontalDragScroll';
 import { Movie } from './MovieCard';
 import MovieCarousel from './MovieCarousel';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
@@ -123,6 +125,17 @@ export const ContinueWatching = () => {
     }, [history]);
 
     const items = history.filter((item) => !isMostlyWatched(item) && item.position > 5 && (item.kind === 'movie' || item.kind === 'episode'));
+    // Click and drag to scroll, like the other carousels; a drag doesn't open the card it started on
+    const {
+        scrollerRef,
+        canScrollLeft,
+        canScrollRight,
+        scrollByPage,
+        onDragPointerDown,
+        onDragPointerMove,
+        onDragPointerEnd,
+        onDragClickCapture,
+    } = useHorizontalDragScroll(`${items.length}:${currentQuery}`);
     if (currentQuery || items.length === 0) return null;
 
     return (
@@ -131,7 +144,27 @@ export const ContinueWatching = () => {
                 <h2 className='px-2 mb-2 text-xl font-semibold text-white'>Continue watching</h2>
                 {/* items-start: the row would otherwise stretch every card to the tallest one,
                     and a button centers its content vertically, shifting cards with short titles */}
-                <div className='flex items-start gap-3 overflow-x-auto px-2 py-2 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden'>
+                <div className='relative'>
+                {canScrollLeft && (
+                    <button
+                        type='button'
+                        aria-label='Scroll Continue watching left'
+                        onClick={() => scrollByPage(-1)}
+                        className='absolute left-1 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white hover:bg-black'
+                    >
+                        <BiChevronLeft className='text-3xl' />
+                    </button>
+                )}
+                <div
+                    ref={scrollerRef}
+                    onPointerDown={onDragPointerDown}
+                    onPointerMove={onDragPointerMove}
+                    onPointerUp={onDragPointerEnd}
+                    onPointerCancel={onDragPointerEnd}
+                    onClickCapture={onDragClickCapture}
+                    onDragStart={(event) => event.preventDefault()}
+                    className={`${HORIZONTAL_SCROLLER_CLASS} items-start`}
+                >
                     {items.map((item) => {
                         const progress = item.duration > 0 ? Math.min(100, (item.position / item.duration) * 100) : 0;
                         const isEpisode = item.kind === 'episode';
@@ -146,7 +179,7 @@ export const ContinueWatching = () => {
                                 type='button'
                                 onClick={() => resumeItem(item, dispatch, navigate)}
                                 title={`Continue ${displayTitle}`}
-                                className={`group flex shrink-0 cursor-pointer flex-col justify-start text-left ${isEpisode ? 'w-[220px] sm:w-[260px]' : 'w-[120px] sm:w-[140px] md:w-[160px]'}`}
+                                className={`group flex shrink-0 cursor-pointer active:cursor-grabbing flex-col justify-start text-left ${isEpisode ? 'w-[220px] sm:w-[260px]' : 'w-[120px] sm:w-[140px] md:w-[160px]'}`}
                             >
                                 <span className={`relative block overflow-hidden rounded-sm bg-stone-800 ${isEpisode ? 'aspect-video' : 'aspect-[2/3]'}`}>
                                     {poster && (
@@ -174,6 +207,17 @@ export const ContinueWatching = () => {
                             </button>
                         );
                     })}
+                </div>
+                {canScrollRight && (
+                    <button
+                        type='button'
+                        aria-label='Scroll Continue watching right'
+                        onClick={() => scrollByPage(1)}
+                        className='absolute right-1 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white hover:bg-black'
+                    >
+                        <BiChevronRight className='text-3xl' />
+                    </button>
+                )}
                 </div>
             </div>
         </section>
