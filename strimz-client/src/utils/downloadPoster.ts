@@ -4,11 +4,44 @@ import { getLibrarySnapshot } from '@/services/library';
 
 const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+// Where a release name stops being the title: quality, source, codec, language, edition...
+const RELEASE_TAG = /\b(?:2160p|1080p|720p|576p|480p|4k|uhd|hdr\d*|dv|blu-?ray|bdrip|brrip|bd|web-?dl|web-?rip|web|hdrip|hdtv|dvd-?rip|dvd|dvdscr|hdcam|cam|ts|x264|x265|h\.?264|h\.?265|hevc|avc|xvid|divx|10bit|aac\d*|ac3|dts(?:-hd)?|ddp?\d?|truehd|atmos|5\.1|7\.1|french|truefrench|vff|vfq|vfi|vostfr|vo|multi|subbed|dubbed|ita|eng|spa|ger|german|extended|unrated|remastered|directors? cut|imax|proper|repack|limited|internal|complete)\b/i;
+
+/**
+ * The movie's title and year in a release name, e.g.
+ * "Fight Club (1999) [1080p] [YTS.MX]", "A.Minecraft.Movie.2025.1080p.WEBRip.x264" or
+ * "[ Torrent911 im ] Neuilly sa mère FRENCH BluRay 1080p x264 DTS 2009 - FHD".
+ */
 export const releaseTitle = (name: string): { title: string; year?: number } => {
-    const base = name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ').trim();
-    const yearMatch = base.match(/^(.*?)\s*[\[(]((?:19|20)\d{2})[)\]]/);
-    const title = (yearMatch?.[1] || base.split('[')[0] || base).replace(/\s+/g, ' ').trim();
-    const year = yearMatch ? Number(yearMatch[2]) : undefined;
+    let base = name.replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[._]+/g, ' ').trim();
+    // Site and group tags in front: "[ Torrent911 im ]", "(Some.Site)", "www.site.org -"
+    base = base.replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|www\s\S+\s\S+\s*-?))+\s*/i, '').trim() || base;
+
+    // The year: in brackets first; else a bare one that isn't the start of the name ("1917", "2012")
+    const bracketed = base.match(/^(.*?)\s*[[(]((?:19|20)\d{2})[)\]]/);
+    let titlePart = base;
+    let year: number | undefined;
+    if (bracketed && bracketed[1].trim()) {
+        titlePart = bracketed[1];
+        year = Number(bracketed[2]);
+    } else {
+        const bare = [...base.matchAll(/(?:^|\s)((?:19|20)\d{2})(?=\s|$)/g)].filter((match) => (match.index ?? 0) > 0);
+        // The first year after the title, before the release tags (a title can contain one: "Blade Runner 2049 2017")
+        const tagIndex = base.search(RELEASE_TAG);
+        const candidates = bare.filter((match) => tagIndex < 0 || (match.index ?? 0) <= tagIndex);
+        const chosen = candidates[candidates.length - 1] ?? bare[0];
+        if (chosen) {
+            year = Number(chosen[1]);
+            titlePart = base.slice(0, chosen.index);
+        }
+    }
+
+    // Anything left after the title: "Neuilly sa mère FRENCH BluRay..." -> "Neuilly sa mère"
+    const tag = titlePart.search(RELEASE_TAG);
+    if (tag > 0) titlePart = titlePart.slice(0, tag);
+    titlePart = titlePart.split('[')[0];
+
+    const title = titlePart.replace(/\s+/g, ' ').replace(/[\s\-–:|]+$/, '').trim() || base.split('[')[0].trim() || base;
     return { title, year };
 };
 
@@ -64,13 +97,39 @@ export const matchRelease = async (releaseName: string): Promise<{ title: string
     }
 };
 
-export const findPosterForRelease = async (releaseName: string): Promise<string> => {
-    const { title } = releaseTitle(releaseName);
-    if (!title || title.length < 2) return '';
+/** A poster from TMDB (through the server), by IMDb code or by title and year. '' if none. */
+const tmdbPoster = async (params: { imdb?: string; title?: string; year?: number }) => {
+    try {
+        const { data } = await axios.get<{ poster?: string }>(`${API_URL}/movies/poster`, { params });
+        return data?.poster || '';
+    } catch {
+        // 404: TMDB doesn't know it. Anything else: try again another time.
+        return '';
+    }
+};
 
-    const fromHistory = historyPoster(title);
+const isImdbCode = (value?: string | null): value is string => !!value && /^tt\d+$/.test(value);
+
+/**
+ * Finds a poster for a download or a watched movie that has none. In order: one already shown
+ * in the history, TMDB by IMDb code (exact), the YTS catalogue by title and year, then TMDB by
+ * title and year (it also knows films YTS doesn't have).
+ */
+export const findPosterForRelease = async (releaseName: string, imdbCode?: string | null): Promise<string> => {
+    const { title, year } = releaseTitle(releaseName);
+    if (!isImdbCode(imdbCode) && (!title || title.length < 2)) return '';
+
+    const fromHistory = title ? historyPoster(title) : '';
     if (fromHistory) return fromHistory;
 
+    if (isImdbCode(imdbCode)) {
+        const byCode = await tmdbPoster({ imdb: imdbCode });
+        if (byCode) return byCode;
+    }
+    if (!title || title.length < 2) return '';
+
     const match = await matchRelease(releaseName);
-    return match?.poster || '';
+    if (match?.poster) return match.poster;
+
+    return tmdbPoster({ title, year });
 };

@@ -653,29 +653,38 @@ const DownloadsPage = () => {
         });
     }, [completedDownloads, searchQuery]);
 
+    // Downloads without a poster: find one (by IMDb code when the download has one, else by the
+    // title in its name) and save it under the keys the list reads, the folder and the hash
     useEffect(() => {
-        const missing = [...completedDownloads, ...uncompletedDownloads].filter((item) => !item.poster && item.name);
-        const pending = [...new Set(missing.map((item) => item.title || folderLabel(item.name)))].filter((name) => {
-            const key = name.toLowerCase();
-            return !posterLookupAttempted.has(key) && !posterLookupInFlight.has(key);
-        });
+        const cache = getDownloadsCache();
+        const pending = [...completedDownloads, ...uncompletedDownloads]
+            .filter((item) => !item.poster && (item.name || item.title))
+            .map((item) => ({
+                item,
+                key: (item.hash || item.name || item.title).toLowerCase(),
+                // The title is the movie's name when the download came from the catalogue; the
+                // folder (the torrent's name) has the year, which tells remakes apart
+                releaseName: (item.name && folderLabel(item.name)) || item.title,
+                imdbCode: item.hash ? cache[item.hash.toLowerCase()]?.imdbCode : undefined,
+            }))
+            .filter(({ key }) => !posterLookupAttempted.has(key) && !posterLookupInFlight.has(key));
         if (!pending.length) return;
 
         let cancelled = false;
-        pending.forEach((name) => posterLookupInFlight.add(name.toLowerCase()));
+        pending.forEach(({ key }) => posterLookupInFlight.add(key));
 
         (async () => {
             let found = false;
-            for (const name of pending) {
-                const key = name.toLowerCase();
+            for (const { item, key, releaseName, imdbCode } of pending) {
                 try {
                     if (cancelled) return;
-                    const poster = await findPosterForRelease(name);
+                    const poster = await findPosterForRelease(releaseName, imdbCode)
+                        || (item.title && item.title !== releaseName ? await findPosterForRelease(item.title) : '');
                     posterLookupAttempted.add(key);
                     if (!poster) continue;
-                    saveDownloadPoster(name, poster);
-                    const hashed = missing.find((item) => item.name === name && item.hash);
-                    if (hashed?.hash) updateCachedPoster(hashed.hash, poster);
+                    if (item.name) saveDownloadPoster(item.name, poster);
+                    if (item.title) saveDownloadPoster(item.title, poster);
+                    if (item.hash) updateCachedPoster(item.hash, poster);
                     found = true;
                 } finally {
                     posterLookupInFlight.delete(key);
@@ -686,8 +695,7 @@ const DownloadsPage = () => {
 
         return () => {
             cancelled = true;
-            pending.forEach((name) => {
-                const key = name.toLowerCase();
+            pending.forEach(({ key }) => {
                 if (!posterLookupAttempted.has(key)) posterLookupInFlight.delete(key);
             });
         };

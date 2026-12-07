@@ -20,6 +20,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { BsArrowCounterclockwise, BsInfoCircle, BsPlayFill, BsTrash } from 'react-icons/bs';
 import { BiMoviePlay } from 'react-icons/bi';
 import { useNavigate } from 'react-router-dom';
+import { useMissingPosters } from '@/components/useMissingPosters';
 
 /** The same columns as the library's movie grid */
 const GRID_CLASS = 'grid grid-cols-3 xs:grid-cols-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 2xl:grid-cols-8 gap-3 w-full';
@@ -135,6 +136,8 @@ const HistoryPage = () => {
     const navigate = useNavigate();
     const dispatch = useAppDispatch();
     const { history } = useSyncExternalStore(subscribeLibrary, getLibrarySnapshot);
+    // Movies without a poster (from a magnet link or a file) get one looked up
+    useMissingPosters(history);
     const [confirmClear, setConfirmClear] = useState(false);
     const [pendingRemove, setPendingRemove] = useState<WatchHistoryItem | null>(null);
     const [isBackToTopBtnVisible, setIsBackToTopBtnVisible] = useState(false);

@@ -23,7 +23,7 @@ import { getSubtitleMetadata } from '@/utils/detectLanguage';
 import Subtitles from './Subtitles';
 import { pauseDownload } from '@/services/movies';
 import { openModal } from '@/store/modals/modals.slice';
-import { updatePlaybackPosition, getPlaybackPosition, lookupSavedPoster } from '@/utils/downloadsCache';
+import { updatePlaybackPosition, getPlaybackPosition, lookupSavedPoster, getDownloadInfo, saveDownloadPoster } from '@/utils/downloadsCache';
 import { byHealth } from '@/utils/torrentHealth';
 import { getPlayerPrefs, savePlayerPrefs, subscribePlayerPrefs } from '@/services/playerPrefs';
 import { leavePictureInPicture, setPipActive } from '@/services/pip';
@@ -35,7 +35,7 @@ import { parseVTTToCues } from '@/utils/subtitles';
 import PlayNextOverlay from './PlayNextOverlay';
 import { getMovieSuggestions } from '@/services/suggestions';
 import { Movie } from '../MovieCard';
-import { releaseTitle } from '@/utils/downloadPoster';
+import { findPosterForRelease, releaseTitle } from '@/utils/downloadPoster';
 import { selectSubtitlesSize } from '@/store/movies/movies.selectors';
 import { useAudioTranscode } from './useAudioTranscode';
 
@@ -652,11 +652,21 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
 
         const applyFinished = (candidate?: Movie | null) => {
             if (cancelled) return;
+            const knownPoster = (candidate ? coverOf(candidate) : '') || cover || poster || lookupSavedPoster(title, identityHash);
             setFinishedMovie({
                 title: candidate?.title || displayTitle,
                 year: candidate?.year || parsed.year,
-                poster: (candidate ? coverOf(candidate) : '') || cover || poster || '',
+                poster: knownPoster || '',
             });
+            // Not in the catalogue (e.g. from a magnet link): look one up, by IMDb code if known
+            if (!knownPoster && !isEpisode && title) {
+                const imdbCode = identityHash ? getDownloadInfo(identityHash)?.imdbCode : undefined;
+                void findPosterForRelease(title, imdbCode).then((found) => {
+                    if (cancelled || !found) return;
+                    if (identityHash) saveDownloadPoster(identityHash, found);
+                    setFinishedMovie((current) => (current ? { ...current, poster: found } : current));
+                });
+            }
         };
 
         const loadNext = async () => {
@@ -719,7 +729,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         return () => {
             cancelled = true;
         };
-    }, [movie, slug, title, cover, poster, isEpisode, dispatch]);
+    }, [movie, slug, title, cover, poster, isEpisode, identityHash, dispatch]);
     
     // Subs Metadata: { lang, label }
     const subsMetadata = useMemo(() => subtitleLang ? getSubtitleMetadata(subtitleLang as string) : undefined, [subtitleLang]);
@@ -1184,7 +1194,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                                 finished={finishedMovie || {
                                     title: releaseTitle(title || '').title || title || movie?.title || 'Movie',
                                     year: releaseTitle(title || '').year || movie?.year,
-                                    poster: cover || poster || '',
+                                    poster: cover || poster || lookupSavedPoster(title, identityHash) || '',
                                 }}
                                 nextFile={(() => {
                                     const currentIndex = mediaFiles.findIndex((file) => file.name === activeFile);

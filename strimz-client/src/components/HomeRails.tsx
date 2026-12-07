@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BsPlayFill } from 'react-icons/bs';
 import { BiChevronLeft, BiChevronRight } from 'react-icons/bi';
 import { HORIZONTAL_SCROLLER_CLASS, useHorizontalDragScroll } from './useHorizontalDragScroll';
@@ -20,6 +20,7 @@ import { useNavigate } from 'react-router-dom';
 import { formatTime } from '@/utils/formatTime';
 import { setSelectedMovie } from '@/store/movies/movies.slice';
 import { resumeItem } from '@/utils/resumeWatch';
+import { useMissingPosters } from './useMissingPosters';
 
 const toMovie = (movie: Record<string, unknown>): Movie => ({
     id: String(movie.id),
@@ -67,6 +68,8 @@ export const ContinueWatching = () => {
     const titleLookupRef = useRef(new Set<string>());
 
     useEffect(() => subscribeLibrary(() => setHistory(getLibrarySnapshot().history)), []);
+    // Movies without a poster (from a magnet link or a file) get one looked up
+    useMissingPosters(history);
 
     useEffect(() => {
         const pending = history.filter((item) => {
@@ -224,6 +227,8 @@ export const ContinueWatching = () => {
     );
 };
 
+const NO_ITEMS: WatchHistoryItem[] = [];
+
 export const LastWatched = () => {
     const dispatch = useAppDispatch();
     const navigate = useNavigate();
@@ -233,6 +238,7 @@ export const LastWatched = () => {
     useEffect(() => subscribeLibrary(() => setHistory(getLibrarySnapshot().history)), []);
 
     const item = history.find((entry) => entry.kind === 'movie' && isMostlyWatched(entry));
+    useMissingPosters(useMemo(() => (item ? [item] : NO_ITEMS), [item]));
     if (currentQuery || !item) return null;
 
     const openFinished = () => {

@@ -12,6 +12,8 @@ export interface CachedDownloadInfo {
     subtitleFilePath: string | null;
     subtitleLang: string | null;
     poster?: string;
+    /** The movie's IMDb code, when known: finds its poster (and details) on TMDB */
+    imdbCode?: string;
     isCompleted: boolean;
     timestamp: number;
     // Download progress info (cached for better UX)

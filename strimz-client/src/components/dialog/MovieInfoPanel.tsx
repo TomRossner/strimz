@@ -357,6 +357,7 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
                     subtitleFilePath: subtitleFilePath, // Current path, may be null if still downloading
                     subtitleLang,
                     poster,
+                    imdbCode: movie.imdb_code || undefined,
                     isCompleted: false,
                 });
                 if (poster) {
@@ -390,6 +391,7 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
             subtitleFilePath,
             subtitleLang,
             poster,
+            imdbCode: movie.imdb_code || undefined,
             isCompleted: false,
         });
         if (poster) {
