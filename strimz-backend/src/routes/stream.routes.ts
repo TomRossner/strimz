@@ -1,11 +1,16 @@
 
 import { Router } from "express";
+import { probeStream, transcodeStart, transcodeStream } from "../controllers/transcode.controller.js";
 import { deleteTorrent, getTorrentData, getTorrentMedia, handleNewStream, pauseTorrent, resumeTorrent, restoreTorrent, stopSeeding, streamFileByPath } from "../controllers/stream.controller.js";
 
 const streamRouter = Router();
 
 // File streaming route must come before :slug route to avoid conflicts
 streamRouter.get('/file/stream', streamFileByPath);
+// Audio the player can't play (DTS, AC3...), converted: also before :slug
+streamRouter.get('/probe', probeStream);
+streamRouter.get('/transcode/start', transcodeStart);
+streamRouter.get('/transcode', transcodeStream);
 streamRouter.get('/files/:hash', getTorrentMedia);
 streamRouter.post('/stop-seed/:hash', stopSeeding);
 streamRouter.post('/restore', restoreTorrent);

@@ -37,6 +37,7 @@ import { getMovieSuggestions } from '@/services/suggestions';
 import { Movie } from '../MovieCard';
 import { releaseTitle } from '@/utils/downloadPoster';
 import { selectSubtitlesSize } from '@/store/movies/movies.selectors';
+import { useAudioTranscode } from './useAudioTranscode';
 
 const coverOf = (movie: { large_cover_image?: string; medium_cover_image?: string; small_cover_image?: string }) =>
     movie.large_cover_image || movie.medium_cover_image || movie.small_cover_image || '';
@@ -552,12 +553,14 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     // Once the player's video has its metadata: apply the volume and speed, and go back to where
     // the movie was left. Run by loadedmetadata or, if that came too early, by the check below;
     // once per source either way, so a later check doesn't seek back.
+    // Keyed by the source played, not the element's: converting the audio swaps the element's
+    // source at each jump, and going back to where the movie was left each time would undo it
     const metadataHandledForRef = useRef<string | null>(null);
     const handleLoadedMetadataRef = useRef(() => {});
     handleLoadedMetadataRef.current = () => {
         const video = videoRef.current;
-        if (!video || metadataHandledForRef.current === video.currentSrc) return;
-        metadataHandledForRef.current = video.currentSrc;
+        if (!video || metadataHandledForRef.current === playbackSrc) return;
+        metadataHandledForRef.current = playbackSrc;
         const stored = getPlayerPrefs();
         video.volume = stored.volume / 100;
         video.playbackRate = stored.playbackRate || 1;
@@ -617,6 +620,11 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         setIsVideoShown(false);
         setPlaybackError('');
     }
+
+    // Audio the player can't decode (DTS, AC3...) is converted by the server, see useAudioTranscode
+    const audioTranscode = useAudioTranscode(videoRef, playbackSrc, isReadyToPlay);
+    const [dismissedAudioNoticeFor, setDismissedAudioNoticeFor] = useState<string | null>(null);
+    const showAudioNotice = audioTranscode.failed && dismissedAudioNoticeFor !== playbackSrc;
 
     useEffect(() => {
         if (!activeFile || !videoRef.current) return;
@@ -1037,6 +1045,23 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             downloadInfo={downloadInfo}
                             videoDimensions={videoDimensions}
                         />
+
+                        {showAudioNotice && (
+                            <div
+                                role='status'
+                                className='absolute top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 max-w-[90%] px-3 py-2 rounded-md bg-stone-900/95 border border-amber-500/60 text-sm text-white shadow-lg select-none'
+                            >
+                                <span className='text-amber-300'>This video's audio can't be played, and converting it failed: it plays without sound.</span>
+                                <button
+                                    type='button'
+                                    aria-label='Dismiss'
+                                    onClick={() => setDismissedAudioNoticeFor(playbackSrc)}
+                                    className='shrink-0 text-stone-400 hover:text-white cursor-pointer'
+                                >
+                                    <RxCross2 />
+                                </button>
+                            </div>
+                        )}
 
                         {subtitleNotice && (
                             <div
