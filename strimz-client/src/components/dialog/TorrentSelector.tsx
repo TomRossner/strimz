@@ -7,6 +7,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { useAppSelector } from '@/store/hooks';
 import { selectMovie } from '@/store/movies/movies.selectors';
 import QualityBadge from '../QualityBadge';
+import { TORRENT_HEALTH_LEGEND, torrentHealth } from '@/utils/torrentHealth';
+
+// Above this, a count says no more about the download (and is a snapshot from YTS anyway)
+const COUNT_CAP = 100;
+const capped = (count: number) => (count >= COUNT_CAP ? `${COUNT_CAP}+` : String(count));
+
+/** Seeds first: they decide whether a torrent can download at all. Exact counts unless capped (100+) */
+const seedsAndDownloading = (t: Torrent, cap = false) => {
+    const format = cap ? capped : String;
+    return `${format(t.seeds || 0)} seeds · ${format(t.peers || 0)} downloading`;
+};
 
 interface TorrentSelectorProps {
     torrents: object[];
@@ -30,7 +41,17 @@ const TorrentSelector = ({torrents, quality, handleSelect, hash, title, idPrefix
                     <TooltipTrigger className='text-blue-500'>
                         <BsInfoCircle />
                     </TooltipTrigger>
-                    <TooltipContent>Higher seed and peer counts mean faster, more reliable downloads.</TooltipContent>
+                    <TooltipContent>
+                        <p className='mb-1'>Seeds have the whole movie; the more seeds, the faster and more reliable the download.</p>
+                        <ul className='flex flex-col gap-0.5'>
+                            {TORRENT_HEALTH_LEGEND.map((health) => (
+                                <li key={health.level} className='flex items-center gap-1.5'>
+                                    <span className={twMerge('h-2 w-2 shrink-0 rounded-full', health.dotClass)} />
+                                    {health.label}
+                                </li>
+                            ))}
+                        </ul>
+                    </TooltipContent>
                 </Tooltip>
             </span>
         </p>
@@ -40,7 +61,9 @@ const TorrentSelector = ({torrents, quality, handleSelect, hash, title, idPrefix
                 <>
                 {(torrents as Torrent[])
                     .filter(t => t && t.quality === quality)
-                    .map((t, idx) => (
+                    .map((t, idx) => {
+                        const health = torrentHealth(t.seeds);
+                        return (
                         <li key={t.hash} className='flex gap-2 items-center w-full'>
                             <Tooltip delayDuration={1000}>
                                 <TooltipTrigger className='w-full'>
@@ -74,17 +97,25 @@ const TorrentSelector = ({torrents, quality, handleSelect, hash, title, idPrefix
                                             <QualityBadge quality={t.quality} />
                                             {t.size && <span className='shrink-0 opacity-80'>{t.size}</span>}
                                         </span>
-                                        <p className={twMerge('shrink-0 text-nowrap text-sm', t.hash === hash ? 'font-bold' : 'font-medium')}>{t.peers} peers / {t.seeds} seeds</p>
+                                        <p className={twMerge('flex shrink-0 items-center gap-1.5 text-nowrap text-sm', t.hash === hash ? 'font-bold' : 'font-medium')}>
+                                            <span
+                                                role='img'
+                                                aria-label={health.label}
+                                                className={twMerge('h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/40', health.dotClass)}
+                                            />
+                                            {seedsAndDownloading(t, true)}
+                                        </p>
                                     </label>
                                 </TooltipTrigger>
                                 <TooltipContent>
                                     <p className='text-sm font-light'>
-                                        {displayTitle} - {t.quality.toLowerCase() === '2160p' ? '4K' : t.quality}{t.size ? ` - ${t.size}` : ''} - {t.peers} peers / {t.seeds} seeds
+                                        {displayTitle} - {t.quality.toLowerCase() === '2160p' ? '4K' : t.quality}{t.size ? ` - ${t.size}` : ''} - {seedsAndDownloading(t)} - {health.label}
                                     </p>
                                 </TooltipContent>
                             </Tooltip>
                         </li>
-                    ))
+                        );
+                    })
                 }
                 </>
             ) : (

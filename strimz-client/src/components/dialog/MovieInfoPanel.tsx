@@ -35,6 +35,7 @@ import { getMoviesByIds } from '@/services/movies';
 import Cast from './Cast';
 import Button from '../Button';
 import { MdFileDownloadDone } from 'react-icons/md';
+import { byHealth } from '@/utils/torrentHealth';
 
 type MovieInfoPanelTab = 'general' | 'cast' | 'suggestions';
 
@@ -46,11 +47,11 @@ const bestTorrent = (torrents: Torrent[], quality?: string) => {
     const order = ['1080p', '720p', '2160p', '1080p.x265', '480p'];
     if (!quality) {
         for (const preferred of order) {
-            const match = matching.filter((torrent) => torrent.quality === preferred).sort((a, b) => (b.seeds || 0) - (a.seeds || 0))[0];
+            const match = matching.filter((torrent) => torrent.quality === preferred).sort(byHealth)[0];
             if (match) return match;
         }
     }
-    return [...matching].sort((a, b) => (b.seeds || 0) - (a.seeds || 0))[0];
+    return [...matching].sort(byHealth)[0];
 };
 
 const selectionForMovie = (torrents: object[] | undefined, remembered: Torrent | null) => {

@@ -119,7 +119,8 @@ const DownloadProgressCard = ({
             </div>
             {note && <p className="text-xs text-stone-400">{note}</p>}
             <p className="text-xs text-stone-500">
-                {peers || 0} peers
+                {/* Everyone the download is connected to, seeds included (not the torrent list's "downloading") */}
+                Connected to {peers || 0} {peers === 1 ? 'peer' : 'peers'}
                 {timeRemaining && timeRemaining > 0 && isActive
                     ? ` · ${msToReadableTime(timeRemaining)} left`
                     : ''}

@@ -24,6 +24,7 @@ import Subtitles from './Subtitles';
 import { pauseDownload } from '@/services/movies';
 import { openModal } from '@/store/modals/modals.slice';
 import { updatePlaybackPosition, getPlaybackPosition, lookupSavedPoster } from '@/utils/downloadsCache';
+import { byHealth } from '@/utils/torrentHealth';
 import { getPlayerPrefs, savePlayerPrefs, subscribePlayerPrefs } from '@/services/playerPrefs';
 import { leavePictureInPicture, setPipActive } from '@/services/pip';
 import { findHistoryEntry, getLibrarySnapshot, isMostlyWatched, markWatched, recordWatchProgress, WatchedSubtitle } from '@/services/library';
@@ -50,7 +51,7 @@ const pickTorrent = (torrents: Torrent[]) => {
         const match = playable.find((torrent) => torrent.quality === quality);
         if (match) return match;
     }
-    return playable.sort((a, b) => (b.seeds || 0) - (a.seeds || 0))[0];
+    return playable.sort(byHealth)[0];
 };
 
 const filePathFromSrc = (src: string | null) => {

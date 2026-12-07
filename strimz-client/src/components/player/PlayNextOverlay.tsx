@@ -6,6 +6,7 @@ import Button from '../Button';
 import QualitySelector from '../dialog/QualitySelector';
 import Rating from '../dialog/Rating';
 import TorrentSelector from '../dialog/TorrentSelector';
+import { byHealth } from '@/utils/torrentHealth';
 import { Movie } from '../MovieCard';
 import { HORIZONTAL_SCROLLER_CLASS, useHorizontalDragScroll } from '../useHorizontalDragScroll';
 import { Torrent } from '@/utils/types';
@@ -35,11 +36,11 @@ const bestTorrent = (torrents: Torrent[], quality?: string) => {
     const order = ['1080p', '720p', '2160p', '1080p.x265', '480p'];
     if (!quality) {
         for (const preferred of order) {
-            const match = [...matching].filter((torrent) => torrent.quality === preferred).sort((a, b) => (b.seeds || 0) - (a.seeds || 0))[0];
+            const match = [...matching].filter((torrent) => torrent.quality === preferred).sort(byHealth)[0];
             if (match) return match;
         }
     }
-    return [...matching].sort((a, b) => (b.seeds || 0) - (a.seeds || 0))[0];
+    return [...matching].sort(byHealth)[0];
 };
 
 const Cover = ({ src, title }: { src?: string; title: string }) => (
