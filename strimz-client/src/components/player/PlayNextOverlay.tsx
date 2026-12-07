@@ -3,6 +3,7 @@ import { BiChevronLeft, BiChevronRight } from 'react-icons/bi';
 import { BsArrowCounterclockwise, BsPlayFill } from 'react-icons/bs';
 import { RxCross2 } from 'react-icons/rx';
 import Button from '../Button';
+import PosterPlaceholder from '../PosterPlaceholder';
 import QualitySelector from '../dialog/QualitySelector';
 import Rating from '../dialog/Rating';
 import TorrentSelector from '../dialog/TorrentSelector';
@@ -43,13 +44,14 @@ const bestTorrent = (torrents: Torrent[], quality?: string) => {
     return [...matching].sort(byHealth)[0];
 };
 
-const Cover = ({ src, title }: { src?: string; title: string }) => (
-    src ? (
-        <img src={src} alt="" className="h-full w-full object-cover" />
-    ) : (
-        <div className="flex h-full w-full items-end bg-stone-800 p-2 text-sm text-stone-300">{title}</div>
-    )
-);
+/** The poster, or the Strimz placeholder when there is none (a magnet link) or it won't load */
+const Cover = ({ src, iconClassName }: { src?: string; iconClassName?: string }) => {
+    const [failedSrc, setFailedSrc] = useState<string | null>(null);
+    if (!src || failedSrc === src) {
+        return <PosterPlaceholder className={`aspect-auto h-full w-full rounded-none ${iconClassName ?? ''}`} />;
+    }
+    return <img src={src} alt="" onError={() => setFailedSrc(src)} className="h-full w-full object-cover" />;
+};
 
 const PlayNextOverlay = ({
     finished,
@@ -101,7 +103,7 @@ const PlayNextOverlay = ({
             <div className="flex max-h-full w-full max-w-5xl flex-col overflow-y-auto rounded-md border border-stone-700 bg-stone-950 text-white shadow-2xl">
                 <div className="flex flex-wrap items-center gap-4 border-b border-stone-800 p-4">
                     <div className="h-24 w-16 shrink-0 overflow-hidden bg-stone-900">
-                        <Cover src={finished.poster} title={finished.title} />
+                        <Cover src={finished.poster} iconClassName="text-2xl" />
                     </div>
                     <div className="min-w-0 flex-1">
                         <p className="text-xs uppercase tracking-widest text-stone-400">Finished</p>
@@ -128,7 +130,7 @@ const PlayNextOverlay = ({
                 {featured && (
                     <div className="grid gap-4 p-4 md:grid-cols-[200px_1fr]">
                         <div className="aspect-[2/3] overflow-hidden bg-stone-900">
-                            <Cover src={coverOf(featured)} title={featured.title} />
+                            <Cover src={coverOf(featured)} iconClassName="text-5xl" />
                         </div>
                         <div className="flex min-w-0 flex-col gap-4">
                             <div>
@@ -197,7 +199,7 @@ const PlayNextOverlay = ({
                                         className="w-[168px] shrink-0 cursor-pointer text-left"
                                     >
                                         <div className="aspect-[2/3] overflow-hidden bg-stone-800">
-                                            <Cover src={coverOf(movie)} title={movie.title} />
+                                            <Cover src={coverOf(movie)} />
                                         </div>
                                         <p className="mt-2 truncate text-sm font-medium">{movie.title}</p>
                                         <div className="mt-1 text-xs">
