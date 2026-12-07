@@ -54,7 +54,7 @@ const HistoryCard = ({ item, onPlay, onDetails, onRemove }: HistoryCardProps) =>
 
     return (
         <div className={`group flex min-w-0 flex-col ${isEpisode ? 'col-span-2' : ''}`}>
-            <div className={`relative overflow-hidden rounded-sm bg-stone-800 transition-transform duration-150 group-hover:scale-[1.03] ${isEpisode ? 'aspect-video' : 'aspect-[2/3]'}`}>
+            <div className={`relative isolate overflow-hidden rounded-sm bg-stone-800 transition-transform duration-150 group-hover:scale-[1.03] ${isEpisode ? 'aspect-video' : 'aspect-[2/3]'}`}>
                 <button
                     type='button'
                     onClick={() => onPlay(item, watched)}
@@ -85,8 +85,8 @@ const HistoryCard = ({ item, onPlay, onDetails, onRemove }: HistoryCardProps) =>
                     </span>
                 )}
 
-                {/* Shown on hover, out of the way of the badges */}
-                <div className='absolute z-10 bottom-2 right-1.5 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100'>
+                {/* Always visible, out of the way of the badges */}
+                <div className='absolute z-10 bottom-2 right-1.5 flex gap-1'>
                     {item.movie && (
                         <Button
                             onClick={() => onDetails(item)}

@@ -159,7 +159,7 @@ const ReportsPage = () => {
             {formValues.screenshots && (
               <div className='grid grid-cols-2 w-full gap-1'>
                 {formValues.screenshots.map(s => (
-                  <div key={s} className='relative group w-fit h-fit col-span-1 bg-white'>
+                  <div key={s} className='relative isolate group w-fit h-fit col-span-1 bg-white'>
                     <Button
                       title='Remove'
                       onClick={() => setFormValues(formValues => ({

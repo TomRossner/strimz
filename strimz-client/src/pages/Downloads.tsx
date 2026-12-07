@@ -1098,7 +1098,7 @@ const DownloadsPage = () => {
             <div
                 key={view.key}
                 className={twMerge(
-                    'group relative flex gap-3 w-full rounded-md border border-stone-700/60 bg-stone-800/80 p-3 transition-colors duration-150',
+                    'group relative isolate flex gap-3 w-full rounded-md border border-stone-700/60 bg-stone-800/80 p-3 transition-colors duration-150',
                     isPendingVerification ? 'opacity-50 pointer-events-none' : 'hover:border-stone-600 hover:bg-stone-800'
                 )}
             >
