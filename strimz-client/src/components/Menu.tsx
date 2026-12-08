@@ -5,7 +5,9 @@ import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { closeModal, openModal } from '../store/modals/modals.slice';
 import { selectMenu } from '../store/modals/modals.selectors';
 import { BsStarFill } from 'react-icons/bs';
-import MagnetIcon from './MagnetIcon';
+import MagnetPullLabel from './MagnetPullLabel';
+import HoverAnimatedIcon from './HoverAnimatedIcon';
+import WalkingBugLabel from './WalkingBugLabel';
 import UpdateDot from './UpdateDot';
 import DownloadsCountBadge from './DownloadsCountBadge';
 import { MdWatchLater } from 'react-icons/md';
@@ -17,9 +19,11 @@ import { twMerge } from 'tailwind-merge';
 import { GoHomeFill } from 'react-icons/go';
 import Button from './Button';
 import { BiSolidDownload } from 'react-icons/bi';
-import { MdBugReport, MdHistory } from 'react-icons/md';
+import { MdHistory } from 'react-icons/md';
 import { HiOutlineQueueList } from 'react-icons/hi2';
+import { MdNewReleases } from 'react-icons/md';
 import { openPopcornGame } from '@/utils/popcornGame';
+import PoppingPopcornIcon from './popcorn/PoppingPopcornIcon';
 
 
 const Menu = () => {
@@ -34,51 +38,53 @@ const Menu = () => {
         // },
         {
             text: "Library",
-            icon: <GoHomeFill className='text-sky-400' />
+            icon: <HoverAnimatedIcon animation='hop'><GoHomeFill className='text-sky-400' /></HoverAnimatedIcon>
         },
         {
             text: "Favorites",
-            icon: <BsStarFill className='text-yellow-400' />
+            icon: <HoverAnimatedIcon animation='twinkle'><BsStarFill className='text-yellow-400' /></HoverAnimatedIcon>
         },
         {
             text: "Watch later",
-            icon: <MdWatchLater className='text-blue-400' />
+            icon: <HoverAnimatedIcon animation='ring'><MdWatchLater className='text-blue-400' /></HoverAnimatedIcon>
         },
         {
             text: "Downloads",
-            icon: <BiSolidDownload className='text-green-400' />
+            icon: <HoverAnimatedIcon animation='drop'><BiSolidDownload className='text-green-400' /></HoverAnimatedIcon>
         },
         {
             text: "History",
-            icon: <MdHistory className='text-violet-400' />
+            icon: <HoverAnimatedIcon animation='rewind'><MdHistory className='text-violet-400' /></HoverAnimatedIcon>
         },
         {
             text: "Lists",
-            icon: <HiOutlineQueueList className='text-teal-400' />
+            icon: <HoverAnimatedIcon animation='nudge'><HiOutlineQueueList className='text-teal-400' /></HoverAnimatedIcon>
         },
         {
             text: "Settings",
-            icon: <IoSettingsSharp className='text-stone-400' />
+            icon: <HoverAnimatedIcon animation='spin'><IoSettingsSharp className='text-stone-400' /></HoverAnimatedIcon>
         },
         {
             text: "Report a bug",
-            icon: <MdBugReport className='text-red-400' />
+            // Its bug walks about the row: behind the letters, now and then over them
+            label: <WalkingBugLabel text='Report a bug' iconClassName='text-red-400' />,
         },
     ]
     
     const isMenuOpen = useAppSelector(selectMenu);
 
-    const features = [
+    const features: { text: string; icon?: React.ReactNode; content?: React.ReactNode; onClick: () => void; className: string }[] = [
         {
             text: "Play from magnet link",
-            icon: <MagnetIcon width='1.5em' height='1.5em' />,
+            // The magnet pulls its label in on hover
+            content: <MagnetPullLabel text='Play from magnet link' />,
             onClick: () => dispatch(openModal('playFromMagnet')),
             className: 'text-blue-500 hover:text-blue-400',
         },
         {
             text: "Play Popcorn Catch",
-            // The same 🍿 as the "Play while you wait" button
-            icon: <span aria-hidden className='flex size-[1.5em] shrink-0 items-center justify-center text-[1.2em] leading-none'>🍿</span>,
+            // The same 🍿 as the "Play while you wait" button, popping on hover
+            icon: <PoppingPopcornIcon />,
             onClick: () => openPopcornGame('menu'),
             className: 'text-amber-400 hover:text-amber-300',
         },
@@ -128,8 +134,7 @@ const Menu = () => {
                             isCurrent && 'bg-stone-800 font-semibold'
                         )}
                     >
-                        {item?.icon}
-                        {item?.text}
+                        {item.label ?? <>{item.icon}{item.text}</>}
                         {/* A new version: it is installed from Settings */}
                         {item.text === 'Settings' && <UpdateDot className='relative ml-auto mr-1' />}
                         {item.text === 'Downloads' && <DownloadsCountBadge className='ml-auto' />}
@@ -148,11 +153,23 @@ const Menu = () => {
                         }}
                         className={twMerge('bg-transparent gap-2 w-full justify-start', f.className)}
                     >
-                        {f.icon}
-                        {f.text}
+                        {f.content ?? <>{f.icon}{f.text}</>}
                     </Button>
                 ))}
                 <div className='grow' />
+
+                {/* What changed in each version, from the releases on GitHub */}
+                <button
+                    type='button'
+                    onClick={() => {
+                        dispatch(openModal('changelog'));
+                        handleClose();
+                    }}
+                    className='w-full text-lg flex items-center gap-2 cursor-pointer hover:bg-stone-800 transition-all text-white px-2 py-1 text-start'
+                >
+                    <HoverAnimatedIcon animation='pulse'><MdNewReleases className='text-orange-400' /></HoverAnimatedIcon>
+                    Changelog
+                </button>
 
                 <Footer />
             </motion.ul>

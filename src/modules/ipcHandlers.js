@@ -221,6 +221,11 @@ export function attachIPCHandlers(isDev, updateState) {
     if (folderPath) shell.openPath(folderPath);
   });
 
+  // A fixed address, not one from the page: the renderer can't make the app open just any link
+  ipcMain.on('open-changelog', () => {
+    shell.openExternal('https://github.com/TomRossner/strimz/releases');
+  });
+
   ipcMain.on('quit-app', () => {
     app.quit();
   });

@@ -12,3 +12,4 @@ export const selectSubtitlesSelectorTab = (state: RootState): boolean => state.m
 export const selectSubtitleColorPicker = (state: RootState): boolean => state.modals.subtitleColorPicker;
 export const selectSummaryModal = (state: RootState): boolean => state.modals.summary;
 export const selectPlayFromMagnetModal = (state: RootState): boolean => state.modals.playFromMagnet;
+export const selectChangelogModal = (state: RootState): boolean => state.modals.changelog;

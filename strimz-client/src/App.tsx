@@ -13,7 +13,7 @@ import { API_URL, DEFAULT_PARAMS } from './utils/constants';
 import { getFavorites, getWatchList } from './services/localStorage';
 import { refreshUnstreamableListMovies } from './services/library';
 import Overlay from './components/Overlay';
-import { selectFiltersModal, selectMenu, selectMovieModal, selectPlayFromMagnetModal, selectPlayTorrentPrompt, selectVpnModal } from './store/modals/modals.selectors';
+import { selectFiltersModal, selectMenu, selectMovieModal, selectPlayFromMagnetModal, selectChangelogModal, selectPlayTorrentPrompt, selectVpnModal } from './store/modals/modals.selectors';
 import Nav from './components/Nav';
 import Menu from './components/Menu';
 import VpnReminderDialog from './components/VpnReminderDialog';
@@ -46,6 +46,7 @@ const MovieDialog = lazy(() => import('./components/dialog/MovieDialog'));
 const FiltersDialog = lazy(() => import('./components/FiltersDialog'));
 const PlayTorrentPrompt = lazy(() => import('./components/PlayTorrentPrompt'));
 const PlayFromMagnetModal = lazy(() => import('./components/PlayFromMagnetModal'));
+const ChangelogModal = lazy(() => import('./components/ChangelogModal'));
 
 const MoviesPage = () => {
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -68,6 +69,7 @@ const MoviesPage = () => {
   const isVpnDialogOpen = useAppSelector(selectVpnModal);
   const isPlayTorrentPromptOpen = useAppSelector(selectPlayTorrentPrompt);
   const isPlayFromMagnetModalOpen = useAppSelector(selectPlayFromMagnetModal);
+  const isChangelogOpen = useAppSelector(selectChangelogModal);
 
   const isOverlayActive = useMemo(() => {
     return (
@@ -76,7 +78,8 @@ const MoviesPage = () => {
       isMovieDialogOpen ||
       isVpnDialogOpen ||
       isPlayTorrentPromptOpen ||
-      isPlayFromMagnetModalOpen
+      isPlayFromMagnetModalOpen ||
+      isChangelogOpen
     );
   }, [
     isFiltersDialogOpen,
@@ -84,7 +87,8 @@ const MoviesPage = () => {
     isMovieDialogOpen,
     isVpnDialogOpen,
     isPlayTorrentPromptOpen,
-    isPlayFromMagnetModalOpen
+    isPlayFromMagnetModalOpen,
+    isChangelogOpen
   ]);
 
   const isVpnActive = useAppSelector(selectIsVpnActive);
@@ -282,6 +286,7 @@ const MoviesPage = () => {
         <MovieDialog />
         <FiltersDialog />
         <PlayFromMagnetModal />
+        <ChangelogModal />
         <PlayTorrentPrompt />
       </Suspense>
       <VpnReminderDialog isActive={isVpnActive} />

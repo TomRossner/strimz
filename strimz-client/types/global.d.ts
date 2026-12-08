@@ -14,6 +14,8 @@ declare global {
             updateClearOnExitSetting: (bool: boolean) => void;
             saveSetting: (key: string, value: unknown) => void;
             setAlwaysOnTop: (value: boolean) => void;
+            /** Opens the app's release notes (GitHub releases) in the browser */
+            openChangelog: () => void;
             notify: (title: string, body: string) => void;
 
             openDirectoryDialog: () => Promise<string | null>;

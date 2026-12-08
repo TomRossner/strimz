@@ -15,6 +15,7 @@ const CHANNELS = {
 
 contextBridge.exposeInMainWorld('electronAPI', {
   openFolder: (folderPath) => ipcRenderer.send(CHANNELS.OPEN_FOLDER, folderPath),
+  openChangelog: () => ipcRenderer.send('open-changelog'),
   quitApp: () => ipcRenderer.send(CHANNELS.QUIT_APP),
   restartApp: () => ipcRenderer.send(CHANNELS.RESTART_APP),
   checkForUpdates: () => ipcRenderer.send(CHANNELS.CHECK_FOR_UPDATES),

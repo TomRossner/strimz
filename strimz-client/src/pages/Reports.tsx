@@ -12,6 +12,8 @@ import { BiTrash } from 'react-icons/bi';
 import OptionDescription from '@/components/OptionDescription';
 import axios from 'axios';
 import { API_URL } from '@/utils/constants';
+import PageBug from '@/components/PageBug';
+import BugText from '@/components/BugText';
 
 type ReportFormValues = {
   description: string;
@@ -83,20 +85,23 @@ const ReportsPage = () => {
 
   return (
     <Page>
-      <Container id='reportsPage'>
+      {/* Positioned, and its content above the bug: it walks behind the page's boxes and text */}
+      <Container id='reportsPage' className='relative isolate *:relative *:z-10'>
+        <PageBug className='text-red-400' />
+
         <PageTitle>
           <BackButton cb={() => navigate(-1)} />
-          <span className='grow -mt-1'>Report a bug</span>
+          <span className='grow -mt-1'><BugText text='Report a bug' /></span>
         </PageTitle>
 
-        <PageDescription>Notice something wrong? Send us a quick report.</PageDescription>
+        <PageDescription><BugText text='Notice something wrong? Send us a quick report.' /></PageDescription>
 
         <form
           onSubmit={handleSubmit}
           className='text-white flex flex-col gap-5 h-full border border-stone-700 p-2'
         >
           <div className='flex w-full gap-2 flex-col'>
-            <label htmlFor="description" className='font-semibold text-white'>Description</label>
+            <label htmlFor="description" className='font-semibold text-white w-fit'><BugText text='Description' /></label>
 
             <textarea
               required
@@ -114,7 +119,7 @@ const ReportsPage = () => {
             <p className='font-semibold text-white w-full flex justify-between'>
               <span className='flex items-end gap-2'>
                 Screenshots ({formValues.screenshots.length})
-                <span className='text-stone-500 italic text-sm'>Optional</span>
+                <span className='text-stone-500 italic text-sm'><BugText text='Optional' /></span>
               </span>
 
               <label
@@ -144,7 +149,7 @@ const ReportsPage = () => {
               </label>
             </p>
 
-            <OptionDescription>Add screenshots to help us understand the issue.</OptionDescription>
+            <OptionDescription><BugText text='Add screenshots to help us understand the issue.' /></OptionDescription>
 
             <input
               hidden
@@ -198,7 +203,8 @@ const ReportsPage = () => {
           <div className='grow' />
           {status && <p className='text-sm text-stone-300'>{status}</p>}
 
-          <div className="p-4 w-full bg-stone-800 flex gap-2 items-center justify-center flex-wrap md:flex-nowrap">
+          {/* data-bug-area: a box the page's bug walks across, and hides behind */}
+          <div data-bug-area className="p-4 w-full bg-stone-800 flex gap-2 items-center justify-center flex-wrap md:flex-nowrap">
             <Button
                 type='submit'
                 disabled={!formValues.description}

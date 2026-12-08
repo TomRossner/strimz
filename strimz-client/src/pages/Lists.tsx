@@ -29,7 +29,7 @@ const ListsPage = () => {
 
     return (
         <Page>
-            <Container id='listsPage' className='grow'>
+            <Container id='listsPage'>
                 <PageTitle>
                     <BackButton cb={() => navigate(-1)} />
                     <span className='grow -mt-1'>Lists</span>
@@ -71,7 +71,8 @@ const ListsPage = () => {
                                 {active.movies.length === 0 ? (
                                     <p className='text-stone-500'>Add movies from a title&apos;s details.</p>
                                 ) : (
-                                    <div className='grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7 gap-3'>
+                                    <div className='grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] md:grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3'>
+                                        {/* As many columns as fit: the cards are at least 100px wide (150px from md) */}
                                         {active.movies.map((movie) => (
                                             <div key={movie.id} className='flex flex-col gap-1'>
                                                 <MovieCard movie={movie} setOpen={() => dispatch(openModal('movie'))} />

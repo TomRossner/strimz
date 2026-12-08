@@ -16,6 +16,7 @@ interface ModalsState {
   subtitleColorPicker: boolean;
   summary: boolean;
   playFromMagnet: boolean;
+  changelog: boolean;
 }
 
 const initialState: ModalsState = {
@@ -32,6 +33,7 @@ const initialState: ModalsState = {
   subtitleColorPicker: false,
   summary: false,
   playFromMagnet: false,
+  changelog: false,
 }
 
 const modalsSlice = createSlice({
