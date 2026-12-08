@@ -5,9 +5,9 @@ import PageTitle from '../components/PageTitle';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { selectSettings } from '../store/settings/settings.selectors';
 import { DEFAULT_SETTINGS, fetchUserSettings, setSettings, Settings } from '../store/settings/settings.slice';
-import React, { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import React, { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MdOpenInNew } from 'react-icons/md';
-import { useNavigate } from 'react-router-dom';
+import { useBlocker, useNavigate } from 'react-router-dom';
 import CheckForUpdatesButton from '@/components/CheckForUpdatesButton';
 import BackButton from '@/components/BackButton';
 import CloseButton from '@/components/CloseButton';
@@ -26,6 +26,7 @@ import NumberInput from '@/components/NumberInput';
 import { getDefaultSubtitlesPath } from '@/services/subtitles';
 import { selectHighlightInstall } from '@/store/updates/updates.selectors';
 import { setHighlightInstall } from '@/store/updates/updates.slice';
+import ConfirmDialog from '@/components/ConfirmDialog';
 
 const HIGHLIGHT_DURATION = 4000; // milliseconds
 
@@ -117,9 +118,20 @@ const SettingsPage = () => {
     }, [highlightInstall]);
 
 
-    const handleSubmit = useCallback((ev: FormEvent<HTMLFormElement>) => {
-        ev.preventDefault();
+    // The settings as saved: the form has unsaved changes when it differs from them
+    const savedValues = useMemo<Settings>(() => ({ ...DEFAULT_SETTINGS, ...settings }), [settings]);
+    const isDirty = (Object.keys(savedValues) as (keyof Settings)[]).some((key) => formValues[key] !== savedValues[key]);
 
+    // Set right before leaving on purpose (after saving, or Cancel): the new settings haven't
+    // reached the store yet, so the form would still look unsaved
+    const leavingRef = useRef(false);
+
+    // Leaving with unsaved changes (Back, a nav bar link, anything else) asks first
+    const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+        !leavingRef.current && isDirty && currentLocation.pathname !== nextLocation.pathname
+    );
+
+    const saveSettings = useCallback(() => {
         dispatch(setSettings(formValues));
         axios.post(`${API_URL}/client/limits`, {
             maxConcurrentDownloads: formValues.maxConcurrentDownloads,
@@ -132,9 +144,54 @@ const SettingsPage = () => {
             const [key, value] = entry;    
             window.electronAPI.saveSetting(key, value);
         });
+    }, [formValues, dispatch]);
 
+    // These two take effect as soon as they are switched: undo them when the changes are dropped
+    const revertImmediateSettings = useCallback(() => {
+        if (formValues.updateOnQuit !== savedValues.updateOnQuit) {
+            window.electronAPI.updateAutoInstallSetting(savedValues.updateOnQuit);
+        }
+        if (formValues.clearOnExit !== savedValues.clearOnExit) {
+            window.electronAPI.updateClearOnExitSetting(savedValues.clearOnExit);
+        }
+    }, [formValues, savedValues]);
+
+    const handleSubmit = useCallback((ev: FormEvent<HTMLFormElement>) => {
+        ev.preventDefault();
+
+        saveSettings();
+        leavingRef.current = true;
         navigate(-1);
-    }, [formValues, dispatch, navigate]);
+    }, [saveSettings, navigate]);
+
+    const handleCancel = () => {
+        revertImmediateSettings();
+        leavingRef.current = true;
+        navigate(-1);
+    };
+
+    const handleLeaveAndSave = () => {
+        if (blocker.state !== 'blocked') return;
+        if (!formValues.downloadsFolderPath) {
+            // Can't be saved without a download path: stay to pick one
+            blocker.reset();
+            return;
+        }
+        saveSettings();
+        leavingRef.current = true;
+        blocker.proceed();
+    };
+
+    const handleLeaveAndDiscard = () => {
+        if (blocker.state !== 'blocked') return;
+        revertImmediateSettings();
+        leavingRef.current = true;
+        blocker.proceed();
+    };
+
+    const handleStay = useCallback(() => {
+        if (blocker.state === 'blocked') blocker.reset();
+    }, [blocker]);
 
     const handleDirectoryChange = async () => {
         try {
@@ -489,7 +546,11 @@ const SettingsPage = () => {
 
                     <div className='grow' />
 
-                    <div className="p-4 w-full bg-stone-800 flex gap-2 items-center justify-center flex-wrap md:flex-nowrap">
+                    {/* Always in view at the bottom of the screen while the form scrolls under it */}
+                    <div className="sticky bottom-0 z-10 -mx-2 -mb-2 p-4 bg-stone-800 border-t border-stone-700 shadow-[0_-6px_12px_rgba(0,0,0,0.35)] flex gap-2 items-center justify-center flex-wrap md:flex-nowrap">
+                        {isDirty && (
+                            <span className='w-full md:w-auto shrink-0 text-sm text-amber-300 text-center md:text-start'>Unsaved changes</span>
+                        )}
                         <Button
                             type='submit'
                             disabled={!formValues.downloadsFolderPath}
@@ -499,7 +560,7 @@ const SettingsPage = () => {
                         </Button>
                         <CloseButton
                             text='Cancel'
-                            onClose={() => navigate(-1)}
+                            onClose={handleCancel}
                             className='relative md:block text-stone-300 w-full text-base py-1 top-0 border-none hover:bg-stone-600 right-0'
                         >
                             Cancel
@@ -510,6 +571,18 @@ const SettingsPage = () => {
 
             <Footer />
         </Container>
+
+        <ConfirmDialog
+            isOpen={blocker.state === 'blocked'}
+            title='Save your changes?'
+            message='You changed some settings without saving them. Save them before leaving, or discard them?'
+            cancelLabel='Stay'
+            secondaryLabel='Discard'
+            onSecondary={handleLeaveAndDiscard}
+            confirmLabel='Save'
+            onConfirm={handleLeaveAndSave}
+            onCancel={handleStay}
+        />
     </Page>
   )
 }

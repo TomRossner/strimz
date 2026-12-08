@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import Button from './Button';
 import { MdOutlineBrowserUpdated } from 'react-icons/md';
 import { RxUpdate } from 'react-icons/rx';
@@ -6,6 +6,9 @@ import { twMerge } from 'tailwind-merge';
 import { setUpdateStatus } from '@/store/updates/updates.slice';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { selectUpdateProgress, selectUpdateStatus } from '@/store/updates/updates.selectors';
+
+/** How long a check's answer (up to date, failed) shows before the button reads "Check for updates" again */
+const RESULT_DISPLAY_MS = 4000;
 
 const setStatusText = (updateStatus: string) => {
     switch (updateStatus) {
@@ -40,6 +43,12 @@ const CheckForUpdatesButton = ({withText = false, className, highlighted = false
     const dispatch = useAppDispatch();
     const updateStatus = useAppSelector(selectUpdateStatus);
     const progress = useAppSelector(selectUpdateProgress);
+
+    useEffect(() => {
+        if (updateStatus !== 'up-to-date' && updateStatus !== 'failed') return;
+        const timeout = setTimeout(() => dispatch(setUpdateStatus('idle')), RESULT_DISPLAY_MS);
+        return () => clearTimeout(timeout);
+    }, [updateStatus, dispatch]);
 
     const checkForUpdates = () => {
         dispatch(setUpdateStatus('checking'));

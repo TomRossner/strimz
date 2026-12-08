@@ -12,6 +12,9 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   /** The action can't be undone (deleting): the confirm button is red */
   destructive?: boolean;
+  /** An optional third choice between Cancel and Confirm (Discard, next to Save) */
+  secondaryLabel?: string;
+  onSecondary?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -24,6 +27,8 @@ const ConfirmDialog = ({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = false,
+  secondaryLabel,
+  onSecondary,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) => {
@@ -47,6 +52,11 @@ const ConfirmDialog = ({
             <Button onClick={onCancel} className='border border-stone-300'>
               {cancelLabel}
             </Button>
+            {secondaryLabel && onSecondary && (
+              <Button onClick={onSecondary} className='border border-red-500 text-red-300 hover:bg-red-600 hover:text-white'>
+                {secondaryLabel}
+              </Button>
+            )}
             <Button
               onClick={onConfirm}
               className={twMerge(
