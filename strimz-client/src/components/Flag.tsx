@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
 import WithTooltip from './WithTooltip';
+import { twMerge } from 'tailwind-merge';
 import al from 'svg-country-flags/svg/al.svg';
 import ba from 'svg-country-flags/svg/ba.svg';
 import bd from 'svg-country-flags/svg/bd.svg';
@@ -72,14 +73,16 @@ const Flag = ({ code, title, className, fallback = null }: FlagProps) => {
     const src = code ? flags[code.toLowerCase()] : '';
     if (!src) return <>{fallback}</>;
 
-    // The label is shown with the app tooltip rather than a native title
+    // The label is shown with the app tooltip rather than a native title.
+    // Many flag files stack their stripes (France: red, then white over it, then blue). Rounded as an
+    // <img>, the corners are clipped stripe by stripe and the ones below show through the top one's
+    // softened corner: pale corners. On a layer of its own (will-change) the flag is drawn whole
+    // first, then rounded by its box like any picture
     return (
         <WithTooltip label={title}>
-            <img
-                src={src}
-                alt={title || ''}
-                className={className}
-            />
+            <span className={twMerge('inline-flex shrink-0 overflow-hidden', className)}>
+                <img src={src} alt={title || ''} className='block h-full w-full object-cover will-change-transform' />
+            </span>
         </WithTooltip>
     );
 };
