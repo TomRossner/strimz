@@ -1,6 +1,7 @@
 import React from 'react';
 import { qualityTiers } from '../utils/qualities';
 import QualityBadge from './QualityBadge';
+import YearBadge from './YearBadge';
 import { Torrent } from '../utils/types';
 import { useAppDispatch, useAppSelector } from '../store/hooks';
 import { setSelectedMovie } from '../store/movies/movies.slice';
@@ -123,6 +124,7 @@ const MovieCard = ({ movie, setOpen }: Props) => {
         </span>
       )}
       {bestTier && <QualityBadge quality={bestTier} className="absolute z-[5] top-1.5 right-1.5" />}
+      <YearBadge year={movie.year} className="absolute z-[5] bottom-1.5 left-1.5" />
       {(large_cover_image || medium_cover_image || small_cover_image) && (
         <img
           src={large_cover_image || medium_cover_image || small_cover_image || undefined}

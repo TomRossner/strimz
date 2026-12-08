@@ -121,7 +121,10 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     // goes on when the game closes. A stall counts as a wait, so the game says when it's over.
     const popcornGame = usePopcornGame();
     const isGameOverMovie = popcornGame.open && popcornGame.origin === 'player';
-    usePopcornWait(isReadyToPlay && isStalled);
+    // A wait until the player's own video can play: the preload being ready isn't enough, the
+    // player's video loads the movie again, which takes a moment. The game says "ready" only then.
+    const [isPlayerVideoReady, setIsPlayerVideoReady] = useState(false);
+    usePopcornWait(!isPlayerVideoReady || isStalled);
     const resumeAfterGameRef = useRef(false);
     useEffect(() => {
         const video = videoRef.current;
@@ -630,6 +633,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         if (!isReadyToPlay) return;
         const video = videoRef.current;
         if (video && video.readyState >= HTMLMediaElement.HAVE_METADATA) handleLoadedMetadataRef.current();
+        if (video && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) setIsPlayerVideoReady(true);
         // Same as above for the fade-in: canplay or playing may have come before React listened.
         // And whatever happens, the video never stays invisible for more than a few seconds.
         if (video && !video.seeking && (!video.paused || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA)) {
@@ -653,6 +657,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         setIsReadyToPlay(false);
         setIsVideoShown(false);
         setIsStalled(false);
+        setIsPlayerVideoReady(false);
         setPlaybackError('');
     }
 
@@ -1179,11 +1184,13 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             // video fades in from black on its first frame instead.
                             onPlaying={() => {
                                 setIsVideoShown(true);
+                                setIsPlayerVideoReady(true);
                                 setIsStalled(false);
                             }}
                             onWaiting={() => setIsStalled(true)}
                             onCanPlay={(event) => {
                                 if (!event.currentTarget.seeking) setIsVideoShown(true);
+                                setIsPlayerVideoReady(true);
                                 setIsStalled(false);
                             }}
                             onPlayCapture={(event) => {

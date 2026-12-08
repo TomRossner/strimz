@@ -63,7 +63,9 @@ const PopcornGameOverlay = () => {
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1, transition: { duration: 0.15 } }}
                     exit={{ opacity: 0, transition: { duration: 0.15 } }}
-                    className='fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm'
+                    // No cursor while a round is played (the bucket shows where the mouse is); the
+                    // buttons show theirs
+                    className={`fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm ${phase === 'playing' && !notice ? 'cursor-none' : ''}`}
                 >
                     <motion.div
                         initial={{ scale: 0.8, opacity: 0 }}

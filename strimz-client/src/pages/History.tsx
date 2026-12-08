@@ -23,6 +23,7 @@ import { useNavigate } from 'react-router-dom';
 import { useMissingPosters } from '@/components/useMissingPosters';
 import WithTooltip from '@/components/WithTooltip';
 import SubtitleBadge from '@/components/SubtitleBadge';
+import YearBadge from '@/components/YearBadge';
 
 /** The same columns as the library's movie grid */
 const GRID_CLASS = 'grid grid-cols-3 xs:grid-cols-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 2xl:grid-cols-8 gap-3 w-full';
@@ -84,8 +85,11 @@ const HistoryCard = ({ item, onPlay, onDetails, onRemove }: HistoryCardProps) =>
                 </button>
 
                 {quality && <QualityBadge quality={quality} className='pointer-events-none absolute z-10 top-1.5 right-1.5' />}
-                {/* The subtitles resuming brings back */}
-                <SubtitleBadge subtitle={item.subtitle} />
+                {/* The release year (movies only), then the subtitles resuming brings back */}
+                <span className='absolute z-10 bottom-2.5 left-1.5 flex items-center gap-1'>
+                    {!isEpisode && <YearBadge year={item.year || item.movie?.year || releaseTitle(item.title).year} className='px-1 text-[10px]' />}
+                    <SubtitleBadge subtitle={item.subtitle} className='static' />
+                </span>
                 {watched && (
                     <span className='pointer-events-none absolute z-10 top-1.5 left-1.5 select-none rounded-sm border border-green-400 bg-black/70 px-1.5 py-0.5 text-xs font-semibold uppercase leading-none tracking-wide text-green-300 backdrop-blur-sm'>
                         Watched

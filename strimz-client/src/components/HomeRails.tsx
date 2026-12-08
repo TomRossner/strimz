@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BsArrowCounterclockwise, BsInfoCircle, BsPlayCircleFill, BsPlayFill, BsStars } from 'react-icons/bs';
 import { MdHistory, MdNewReleases } from 'react-icons/md';
 import SubtitleBadge from './SubtitleBadge';
+import YearBadge from './YearBadge';
 import { FaFire } from 'react-icons/fa';
 import { BiChevronLeft, BiChevronRight } from 'react-icons/bi';
 import { HORIZONTAL_SCROLLER_CLASS, useHorizontalDragScroll } from './useHorizontalDragScroll';
@@ -201,8 +202,11 @@ export const ContinueWatching = () => {
                                         <PosterPlaceholder className='aspect-auto h-full w-full rounded-none' />
                                     )}
                                     {quality && <QualityBadge quality={quality} className='absolute z-10 top-1.5 right-1.5' />}
-                                    {/* The subtitles resuming brings back */}
-                                    <SubtitleBadge subtitle={item.subtitle} />
+                                    {/* The release year (movies only), then the subtitles resuming brings back */}
+                                    <span className='absolute z-10 bottom-2.5 left-1.5 flex items-center gap-1'>
+                                        {!isEpisode && <YearBadge year={item.year || item.movie?.year || releaseTitle(item.title).year} className='px-1 text-[10px]' />}
+                                        <SubtitleBadge subtitle={item.subtitle} className='static' />
+                                    </span>
                                     <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
                                         {/* The tooltip is on the play icon */}
                                         <WithTooltip label={item.position > 0 ? `Continue ${displayTitle} from ${formatTime(item.position)}` : `Continue ${displayTitle}`}>

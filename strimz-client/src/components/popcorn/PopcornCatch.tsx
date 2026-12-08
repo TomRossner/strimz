@@ -1102,21 +1102,30 @@ const PopcornCatch = ({ paused = false }: PopcornCatchProps) => {
         };
     }, []);
 
-    const pointerToGame = (event: React.PointerEvent<HTMLCanvasElement>) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        return ((event.clientX - rect.left) / rect.width) * W;
+    const pointerToGame = (clientX: number) => {
+        const canvas = canvasRef.current;
+        if (!canvas) return null;
+        const rect = canvas.getBoundingClientRect();
+        return ((clientX - rect.left) / rect.width) * W;
     };
+
+    // The mouse is followed anywhere in the window, not only over the game: past an edge, the
+    // bucket stays at that edge instead of stopping where the pointer left the game
+    useEffect(() => {
+        const handleMove = (event: PointerEvent) => {
+            gameRef.current.pointerX = pointerToGame(event.clientX);
+        };
+        window.addEventListener('pointermove', handleMove);
+        return () => window.removeEventListener('pointermove', handleMove);
+    }, []);
 
     return (
         <canvas
             ref={canvasRef}
             role='img'
             aria-label='Popcorn Catch. Move the bucket with the arrow keys or the mouse to catch popcorn. Press Space to start, P to pause.'
-            onPointerMove={(event) => {
-                gameRef.current.pointerX = pointerToGame(event);
-            }}
             onPointerDown={(event) => {
-                gameRef.current.pointerX = pointerToGame(event);
+                gameRef.current.pointerX = pointerToGame(event.clientX);
                 advanceRef.current();
             }}
             className='block aspect-[640/420] w-full touch-none select-none rounded-md'
