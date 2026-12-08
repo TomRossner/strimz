@@ -332,6 +332,7 @@ export const LastWatched = () => {
                                         <PosterPlaceholder className='aspect-auto h-full w-full rounded-none' />
                                     )}
                                     {quality && <QualityBadge quality={quality} className='absolute z-10 top-1.5 right-1.5' />}
+                                    <YearBadge year={year} className='absolute z-10 bottom-1.5 left-1.5 px-1 text-[10px]' />
                                     <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
                                         <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
                                             {item.movie
@@ -340,9 +341,10 @@ export const LastWatched = () => {
                                         </span>
                                     </span>
                                 </span>
-                                {/* Always two lines tall, so the year below lines up on every card */}
+                                {/* Always two lines tall, so the line below lines up on every card */}
                                 <span className='mt-1 block min-h-10 text-sm leading-5 text-white line-clamp-2'>{displayTitle}</span>
-                                <span className='block text-xs text-stone-400'>{year ? `Watched · ${year}` : 'Watched'}</span>
+                                {/* The year is on the poster */}
+                                <span className='block text-xs text-stone-400'>Watched</span>
                             </button>
                         );
                     })}
