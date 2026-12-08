@@ -4,26 +4,29 @@ import { getPlayerPrefs, subscribePlayerPrefs } from '@/services/playerPrefs';
 import { getSubtitleMetadata } from '@/utils/detectLanguage';
 import { detectTextDirection, parseVTTToCues, subtitleTextToHTML } from '@/utils/subtitles';
 import { Cue } from '@/utils/types';
-import React, {  useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { twMerge } from 'tailwind-merge';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import '../../styles/subtitles.css';
+import { PictureRect } from './usePictureRect';
+
+/** The controls bar's height: shown, it covers the picture's bottom, and the subtitles rise above it */
+const CONTROLS_CLEARANCE = 96;
 
 interface SubtitlesProps {
     parsedSubtitles: Cue[];
     setParsedSubtitles: (cueArr: Cue[]) => void;
     currentSubtitle: string;
     setCurrentSubtitle: (str: string) => void;
-    videoDimensions: { width: number, height: number };
+    /** The movie's picture on the stage: the subtitles sit at its bottom edge */
+    picture: PictureRect | null;
+    controlsVisible: boolean;
 }
 
 const Subtitles = React.memo(({
     setParsedSubtitles,
     currentSubtitle,
     setCurrentSubtitle,
-    videoDimensions: {
-        width = 0,
-        height = 0
-    }
+    picture,
+    controlsVisible,
 }: SubtitlesProps) => {
     const subtitleLang = useAppSelector(selectSubtitleLang);
     const { lang } = useMemo(() => getSubtitleMetadata(subtitleLang as string), [subtitleLang]);
@@ -37,28 +40,6 @@ const Subtitles = React.memo(({
     const appearance = useSyncExternalStore(subscribePlayerPrefs, getPlayerPrefs);
 
     const vttSubtitlesContent = useAppSelector(selectVttSubtitlesContent);
-
-    // Track fullscreen state to avoid checking document.fullscreenElement on every render
-    const [isFullscreen, setIsFullscreen] = useState(() => !!document.fullscreenElement);
-
-    // Listen to fullscreen changes
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(!!document.fullscreenElement);
-        };
-
-        document.addEventListener('fullscreenchange', handleFullscreenChange);
-        document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-        document.addEventListener('mozfullscreenchange', handleFullscreenChange);
-        document.addEventListener('MSFullscreenChange', handleFullscreenChange);
-
-        return () => {
-            document.removeEventListener('fullscreenchange', handleFullscreenChange);
-            document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-            document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
-            document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
-        };
-    }, []);
 
     useEffect(() => {
         const loadSubtitle = async () => {
@@ -88,21 +69,25 @@ const Subtitles = React.memo(({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [vttSubtitlesContent, lang]);
 
-    // Calculate style values (but don't create object yet to avoid unnecessary re-renders)
+    // Anchored to the picture, wherever the window and the movie's shape put it: the last line sits
+    // a little above the picture's bottom edge (lines above it grow upwards), never on the black
+    // around it, and clear of the controls while they show.
     const styleValues = useMemo(() => {
-        const actualHeight = height || 720;
-        const actualWidth = width || 1280;
-        const bottomPosition = actualWidth > 1280 && !isFullscreen
-            ? actualHeight * 0.09
-            : actualHeight * (isFullscreen ? 0.13 : 0.18);
-        
+        const pictureHeight = picture?.height || 720;
+        const margin = Math.max(8, pictureHeight * 0.04);
+        const bottom = picture
+            ? Math.max(picture.bottomGap + margin, controlsVisible ? CONTROLS_CLEARANCE : 0)
+            : Math.max(margin, controlsVisible ? CONTROLS_CLEARANCE : 0);
+
         return {
             direction,
-            bottom: `${bottomPosition}px`,
+            bottom: `${Math.round(bottom)}px`,
+            left: picture ? `${picture.left}px` : '0',
+            width: picture ? `${picture.width}px` : '100%',
             fontSize: `${subtitlesSize}px`,
-            maxHeight: `${actualHeight * 0.25}px`,
+            maxHeight: `${pictureHeight * 0.4}px`,
         };
-    }, [direction, subtitlesSize, height, width, isFullscreen]);
+    }, [direction, subtitlesSize, picture, controlsVisible]);
 
     // Memoize complete style object to avoid recreating it
     const subtitleStyle = useMemo(() => ({
@@ -124,10 +109,10 @@ const Subtitles = React.memo(({
         justifyContent: 'flex-end' as const,
         position: 'absolute' as const,
         userSelect: 'none' as const,
-        width: '100%',
-        left: '0',
-        right: '0',
+        width: styleValues.width,
+        left: styleValues.left,
         bottom: styleValues.bottom,
+        transition: 'bottom 200ms ease-out',
         textAlign: 'center' as const,
         pointerEvents: 'none' as const,
     }) as React.CSSProperties, [styleValues, appearance.subtitleColor, appearance.subtitleBackground, appearance.subtitleFont]);
@@ -146,7 +131,7 @@ const Subtitles = React.memo(({
                 <div
                     ref={subtitlesContainerRef}
                     dir={direction}
-                    className={twMerge(`w-full text-center text-white px-4 z-10`)}
+                    className="text-center text-white px-4 z-10"
                     style={subtitleStyle}
                 />
     ) : null
@@ -156,8 +141,8 @@ const Subtitles = React.memo(({
     // Note: setParsedSubtitles and setCurrentSubtitle are stable functions, so we don't compare them
     return (
         prevProps.currentSubtitle === nextProps.currentSubtitle &&
-        prevProps.videoDimensions.width === nextProps.videoDimensions.width &&
-        prevProps.videoDimensions.height === nextProps.videoDimensions.height &&
+        prevProps.picture === nextProps.picture &&
+        prevProps.controlsVisible === nextProps.controlsVisible &&
         prevProps.parsedSubtitles.length === nextProps.parsedSubtitles.length
     );
 });

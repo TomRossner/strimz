@@ -39,6 +39,7 @@ import { findPosterForRelease, releaseTitle } from '@/utils/downloadPoster';
 import { selectSubtitlesSize } from '@/store/movies/movies.selectors';
 import { useAudioTranscode } from './useAudioTranscode';
 import { useSubtitleAutoSync } from './useSubtitleAutoSync';
+import { usePictureRect } from './usePictureRect';
 import SubtitleSyncToast from './SubtitleSyncToast';
 import { getPopcornGame, usePopcornGame, usePopcornWait } from '@/utils/popcornGame';
 import PlayWhileWaitingButton from '../popcorn/PlayWhileWaitingButton';
@@ -656,6 +657,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     const audioTranscode = useAudioTranscode(videoRef, playbackSrc, isReadyToPlay);
     // Subtitles lined up with the dialogue: started from the subtitles panel, its result shows over the video
     const subtitleAutoSync = useSubtitleAutoSync(videoRef, playbackSrc, parsedSubtitles);
+    const pictureRect = usePictureRect(videoRef, containerRef, playbackSrc, isReadyToPlay);
     const [dismissedAudioNoticeFor, setDismissedAudioNoticeFor] = useState<string | null>(null);
     const showAudioNotice = audioTranscode.failed && dismissedAudioNoticeFor !== playbackSrc;
 
@@ -1253,7 +1255,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             setCurrentSubtitle={setCurrentSubtitle}
                             parsedSubtitles={parsedSubtitles}
                             setParsedSubtitles={setParsedSubtitles}
-                            videoDimensions={videoDimensions}
+                            picture={pictureRect}
+                            controlsVisible={controlsVisible}
                         />
 
                         {showPlayNext && (
