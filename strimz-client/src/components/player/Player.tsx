@@ -372,6 +372,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                 throttledSetDownloadInfo({
                     ...data,
                     downloaded: data.downloaded ?? downloadInfo?.downloaded ?? 0,
+                    length: data.length ?? downloadInfo?.length,
                     peers: data.peers ?? downloadInfo?.peers ?? 0,
                     timeRemaining: data.timeRemaining ?? downloadInfo?.timeRemaining ?? 0,
                     fileName: data.fileName || downloadInfo?.fileName || '',
@@ -1276,6 +1277,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                         <Controls
                             ref={videoRef as RefObject<HTMLVideoElement>}
                             onSubtitleRemoved={handleSubtitleRemoved}
+                            playbackSrc={playbackSrc}
+                            subtitleCues={parsedSubtitles}
                             isPlaying={isPlaying}
                             setIsPlaying={setIsPlaying}
                             controlsVisible={controlsVisible}

@@ -21,6 +21,8 @@ export type AudioStream = {
     codec: string;
     language: string | null;
     isDefault: boolean;
+    /** ffmpeg's name for its channels ("stereo", "5.1(side)"...) */
+    channels: string | null;
 };
 
 export type MediaProbe = {
@@ -62,6 +64,7 @@ export const parseProbe = (text: string): MediaProbe => {
             codec: codec.toLowerCase(),
             language: language && language !== 'und' ? language : null,
             isDefault: /\(default\)/.test(line),
+            channels: line.match(/\d+ Hz, ([^,]+),/)?.[1]?.trim() ?? null,
         });
     }
 

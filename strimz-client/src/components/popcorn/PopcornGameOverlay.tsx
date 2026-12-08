@@ -3,8 +3,9 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { RxCross2 } from 'react-icons/rx';
 import { closePopcornGame, dismissPopcornNotice, getPopcornGame, usePopcornGame } from '@/utils/popcornGame';
 import Button from '../Button';
-import { IoVolumeHighOutline, IoVolumeMuteOutline } from 'react-icons/io5';
+import { IoPause, IoPlay, IoVolumeHighOutline, IoVolumeMuteOutline } from 'react-icons/io5';
 import PopcornCatch from './PopcornCatch';
+import { togglePopcornPause, usePopcornPhase } from './popcornControls';
 import { sounds, togglePopcornMuted, usePopcornMuted } from './popcornSounds';
 
 /**
@@ -14,6 +15,11 @@ import { sounds, togglePopcornMuted, usePopcornMuted } from './popcornSounds';
 const PopcornGameOverlay = () => {
     const { open, notice } = usePopcornGame();
     const isMuted = usePopcornMuted();
+    const phase = usePopcornPhase();
+    const pauseLabel = phase === 'playing' ? 'Pause (P)'
+        : phase === 'paused' ? 'Keep playing (Space)'
+        : phase === 'over' ? 'Play again (Space)'
+        : 'Start (Space)';
 
     // The game's canvas comes in once the dialog has opened: the first one the app shows takes
     // the browser a moment to set up, and during the animation that would make it stutter
@@ -77,6 +83,17 @@ const PopcornGameOverlay = () => {
                                 to close · your game is kept until you come back
                             </span>
                             <div className='flex items-center gap-2'>
+                                <Button
+                                    onClick={togglePopcornPause}
+                                    // Not focused by a click: Space stays the game's
+                                    onMouseDown={(event) => event.preventDefault()}
+                                    disabled={!isGameShown || !!notice}
+                                    title={pauseLabel}
+                                    aria-label={pauseLabel}
+                                    className='h-8 w-8 bg-stone-800 p-0 text-lg text-stone-200 hover:bg-stone-700'
+                                >
+                                    {phase === 'playing' ? <IoPause /> : <IoPlay className='ml-0.5' />}
+                                </Button>
                                 <Button
                                     onClick={togglePopcornMuted}
                                     // Not focused by a click: Space stays the game's

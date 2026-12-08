@@ -5,6 +5,7 @@ import '@fontsource/fredoka/400.css';
 import '@fontsource/fredoka/500.css';
 import '@fontsource/fredoka/600.css';
 import { sounds, suspendPopcornAudio, togglePopcornMuted } from './popcornSounds';
+import { publishPopcornPhase, setPopcornPauseHandler } from './popcornControls';
 
 /**
  * Popcorn Catch: kernels pop out of the machine and fall; move the bucket to catch them.
@@ -948,7 +949,6 @@ interface PopcornCatchProps {
 
 // The game in progress when it was closed: opened again (the movie buffers again), it goes on
 let savedGame: Game | null = null;
-
 const PopcornCatch = ({ paused = false }: PopcornCatchProps) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const gameRef = useRef<Game>(savedGame ?? newGame(readBest(), 'intro'));
@@ -984,6 +984,18 @@ const PopcornCatch = ({ paused = false }: PopcornCatchProps) => {
         }
     };
 
+    // The dialog's pause button: the same as P while playing, the same as Space otherwise
+    useEffect(() => {
+        publishPopcornPhase(gameRef.current.phase);
+        setPopcornPauseHandler(() => {
+            const game = gameRef.current;
+            if (game.phase === 'playing') game.phase = 'paused';
+            else advanceRef.current();
+            publishPopcornPhase(gameRef.current.phase);
+        });
+        return () => setPopcornPauseHandler(null);
+    }, []);
+
     // Drawing on a canvas doesn't load a font: asked for here, they show from the next frame on
     useEffect(() => {
         [`24px ${DISPLAY_FONT}`, `400 15px ${TEXT_FONT}`, `500 13px ${TEXT_FONT}`, `600 15px ${TEXT_FONT}`]
@@ -1011,6 +1023,7 @@ const PopcornCatch = ({ paused = false }: PopcornCatchProps) => {
             ctx.setTransform(width / W, 0, 0, height / H, 0, 0);
             update(gameRef.current, dt);
             draw(ctx, gameRef.current);
+            publishPopcornPhase(gameRef.current.phase);
             frame = requestAnimationFrame(tick);
         };
         frame = requestAnimationFrame(tick);

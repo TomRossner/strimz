@@ -3,8 +3,6 @@ import { BsChevronDown, BsChevronUp } from 'react-icons/bs';
 import WithTooltip from '../WithTooltip';
 
 export const SUBTITLE_DELAY_STEP = 0.5;
-const MIN_DELAY = -60;
-const MAX_DELAY = 60;
 // Holding an arrow: wait this long, then step every HOLD_REPEAT_MS
 const HOLD_DELAY_MS = 400;
 const HOLD_REPEAT_MS = 80;
@@ -12,14 +10,13 @@ const HOLD_REPEAT_MS = 80;
 // Partial input accepted while typing: "", "-", "2.", "-0.", "-2.6"...
 const PARTIAL_NUMBER = /^-?\d*\.?\d*$/;
 
-const clamp = (value: number) => Math.min(MAX_DELAY, Math.max(MIN_DELAY, value));
 // Avoids floating point noise such as 0.30000000000000004 after stepping
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
 const parseDelay = (text: string): number | null => {
     if (!text || text === '-' || text === '.' || text === '-.') return null;
     const value = Number(text);
-    return Number.isFinite(value) ? round(clamp(value)) : null;
+    return Number.isFinite(value) ? round(value) : null;
 };
 
 interface SubtitleDelayInputProps {
@@ -48,7 +45,7 @@ const SubtitleDelayInput = ({ value, onChange }: SubtitleDelayInputProps) => {
     onChangeRef.current = onChange;
 
     const stepBy = (direction: 1 | -1) => {
-        const next = round(clamp(currentRef.current + direction * SUBTITLE_DELAY_STEP));
+        const next = round(currentRef.current + direction * SUBTITLE_DELAY_STEP);
         currentRef.current = next;
         setDraft(String(next));
         onChangeRef.current(next);
@@ -134,7 +131,7 @@ const SubtitleDelayInput = ({ value, onChange }: SubtitleDelayInputProps) => {
                     if (parsed !== value) onChange(parsed);
                 }}
                 onKeyDown={handleKeyDown}
-                className='w-14 pl-2 select-text text-base font-medium text-stone-300 bg-transparent outline-none'
+                className='w-[4.75rem] pl-2 select-text text-base font-medium text-stone-300 bg-transparent outline-none'
             />
             </WithTooltip>
             <div className='flex flex-col border-l border-stone-600'>

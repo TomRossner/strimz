@@ -1,6 +1,6 @@
 
 import { Router } from "express";
-import { probeStream, transcodeStart, transcodeStream } from "../controllers/transcode.controller.js";
+import { probeStream, syncSubtitles, transcodeStart, transcodeStream } from "../controllers/transcode.controller.js";
 import { deleteTorrent, getTorrentData, getTorrentMedia, handleNewStream, pauseTorrent, resumeTorrent, restoreTorrent, stopSeeding, streamFileByPath } from "../controllers/stream.controller.js";
 
 const streamRouter = Router();
@@ -11,6 +11,8 @@ streamRouter.get('/file/stream', streamFileByPath);
 streamRouter.get('/probe', probeStream);
 streamRouter.get('/transcode/start', transcodeStart);
 streamRouter.get('/transcode', transcodeStream);
+// Subtitles lined up with the movie's speech
+streamRouter.post('/subsync', syncSubtitles);
 streamRouter.get('/files/:hash', getTorrentMedia);
 streamRouter.post('/stop-seed/:hash', stopSeeding);
 streamRouter.post('/restore', restoreTorrent);

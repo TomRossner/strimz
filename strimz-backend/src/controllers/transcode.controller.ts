@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { findStreamStart, isTranscodeAvailable, probeMedia, startTranscode } from '../utils/transcode.js';
+import { channelLayoutOf, detectSpeech, findDelay, SyncResult } from '../utils/subsync.js';
 
 /**
  * The video to read must be one this server streams (a torrent or a downloaded file), never
@@ -125,4 +126,84 @@ export const transcodeStream = async (req: Request, res: Response) => {
         }
         if (!sentData && !res.headersSent) res.status(500).json({ error: 'Audio conversion failed' });
     });
+};
+
+/** How much of the movie is listened to: enough dialogue for a clear match, read in seconds */
+const SYNC_WINDOW_SECONDS = 360;
+/** The delays tried: subtitles from a release with a longer or shorter intro can be minutes off */
+const SYNC_MAX_SHIFT_SECONDS = 300;
+const MAX_SYNC_CUES = 20000;
+
+/**
+ * POST /api/stream/subsync { src, at, cues: [[start, end], ...] }: { delay, confidence } to line
+ * the subtitles up with the movie, from the speech heard around `at` (mostly before it: the part
+ * a torrent already has). 422 when no delay clearly fits.
+ */
+export const syncSubtitles = async (req: Request, res: Response) => {
+    const stream = ownStreamUrl(req.body?.src);
+    if (!stream) return res.status(400).json({ error: 'Invalid source' });
+    if (!isTranscodeAvailable()) return res.status(501).json({ error: 'Syncing is not available' });
+
+    const rawCues: unknown = req.body?.cues;
+    if (!Array.isArray(rawCues) || rawCues.length > MAX_SYNC_CUES) return res.status(400).json({ error: 'Invalid cues' });
+    const cues = rawCues
+        .filter((cue): cue is [number, number] => Array.isArray(cue) && Number.isFinite(cue[0]) && Number.isFinite(cue[1]) && cue[1] > cue[0])
+        .map(([start, end]) => ({ start, end }));
+
+    let probe;
+    try {
+        probe = await probeMedia(stream.src, stream.key);
+    } catch (error) {
+        console.error('[subsync] Failed to read the video:', error);
+        return res.status(502).json({ error: 'The video could not be read' });
+    }
+    if (probe.defaultAudio === null) return res.status(422).json({ error: 'The video has no sound' });
+
+    const audio = probe.defaultAudio;
+    const layout = channelLayoutOf(probe.audio[audio]?.channels);
+    const length = probe.duration > 0 ? Math.min(SYNC_WINDOW_SECONDS, probe.duration) : SYNC_WINDOW_SECONDS;
+    const latestStart = probe.duration > 0 ? probe.duration - length : Infinity;
+    const at = Math.max(0, Number(req.body?.at) || 0);
+
+    // The stretch listened to ends a minute and a half after where the user is (what a torrent
+    // has, mostly). When it isn't conclusive, the one before it is tried too (near the start of
+    // the movie, the one after it).
+    const firstStart = Math.max(0, Math.min(at + 90 - length, latestStart));
+    const starts = [firstStart];
+    if (firstStart >= length / 2) starts.push(Math.max(0, firstStart - length));
+    else if (firstStart + length <= latestStart) starts.push(firstStart + length);
+
+    // The player gone (left, or another sync): no need to listen further. (Not req.destroyed:
+    // that is already true once the body has been read.)
+    let isGone = false;
+    res.on('close', () => {
+        if (!res.writableFinished) isGone = true;
+    });
+
+    let lastResult: SyncResult | null = null;
+    let lastError = 'Too few subtitle lines around here';
+    try {
+        for (const start of starts) {
+            // Lines that could meet this stretch with any of the delays tried
+            const nearby = cues.filter((cue) => cue.end > start - SYNC_MAX_SHIFT_SECONDS && cue.start < start + length + SYNC_MAX_SHIFT_SECONDS);
+            if (nearby.length < 15) continue;
+
+            const speech = await detectSpeech(stream.src, start, length, audio, layout);
+            if (isGone) return;
+            if (speech.length < 60 * 100) {
+                lastError = 'Not enough of the movie could be heard yet';
+                continue;
+            }
+
+            const result = findDelay(speech, start, nearby, SYNC_MAX_SHIFT_SECONDS);
+            console.log(`[subsync] ${layout} ${start.toFixed(0)}s+${length}s: delay ${result.delay}s, fit ${result.confidence}, halves ${result.halves.join(' / ')}`);
+            if (result.isConfident) return res.status(200).json(result);
+            lastResult = result;
+            lastError = 'No delay clearly fits';
+        }
+        return res.status(422).json({ error: lastError, ...lastResult });
+    } catch (error) {
+        console.error('[subsync] Failed:', error);
+        return res.status(502).json({ error: 'The audio could not be read' });
+    }
 };

@@ -10,6 +10,7 @@ import { setAvailableSubtitlesLanguages, setLanguageFiles, setSubtitleLang, setS
 import { selectMovieDownloadInfoPanel } from '@/store/modals/modals.selectors';
 import { DownloadProgressData } from '@/utils/types';
 import { pauseDownload } from '@/services/movies';
+import { playingTorrent, qualityFromName } from '@/utils/playingTorrent';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 
 interface TopOverlayProps {
@@ -26,6 +27,8 @@ const TopOverlay = ({isVisible, title, videoDimensions: { height }, downloadInfo
     const selectedTorrent = useAppSelector(selectSelectedTorrent);
     const [searchParams] = useSearchParams();
     const hash = searchParams.get('hash'); // Get hash from URL params
+    // The release being played, not one left over from another quality of the movie
+    const quality = playingTorrent(selectedTorrent, hash)?.quality || qualityFromName(downloadInfo?.fileName || title);
 
     const navigate = useNavigate();
     const location = useLocation();
@@ -112,8 +115,8 @@ const TopOverlay = ({isVisible, title, videoDimensions: { height }, downloadInfo
         </p>
 
         <div className='flex gap-4'>
-            {selectedTorrent?.quality && (
-                <span>{selectedTorrent.quality === '2160p' ? '4K' : selectedTorrent.quality}</span>
+            {quality && (
+                <span>{quality === '2160p' ? '4K' : quality}</span>
             )}
 
             {/* Only show info button if we have download info (torrent-based download) */}

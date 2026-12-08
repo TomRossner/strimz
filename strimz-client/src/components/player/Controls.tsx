@@ -12,10 +12,13 @@ import { setIsSubtitlesEnabled, setSubtitleFilePath, setSubtitleLang, setAvailab
 import { closeModal, openModal } from '@/store/modals/modals.slice';
 import SubtitlesStyleDialog from './SubtitlesStyleDialog';
 import SubtitleDelayInput from './SubtitleDelayInput';
+import { useSubtitleAutoSync } from './useSubtitleAutoSync';
+import { Cue } from '@/utils/types';
+import LoadingIcon from '../LoadingIcon';
 import SubtitleFontSizeControl from './SubtitleFontSizeControl';
 import { selectSubtitleColorPicker, selectSubtitlesSelectorTab, selectSubtitlesSizeModal } from '@/store/modals/modals.selectors';
 import { PLAYER_CONTROLS_KEY_BINDS, SKIP_BACK_SECONDS, SKIP_FORWARD_SECONDS } from '@/utils/constants';
-import { MdEdit, MdSpeed, MdOutlinePictureInPictureAlt } from 'react-icons/md';
+import { MdEdit, MdSpeed, MdOutlinePictureInPictureAlt, MdAutoFixHigh } from 'react-icons/md';
 import CloseButton from '../CloseButton';
 import SubtitlesSelector from '@/components/dialog/SubtitlesSelector';
 import { downloadSubtitleFromApi, searchSubtitlesByImdb } from '@/services/subtitles';
@@ -51,6 +54,10 @@ interface ControlsProps {
     handleSkipBackward: () => void;
     /** The user removed the subtitles file (X in the subtitles panel) */
     onSubtitleRemoved?: () => void;
+    /** The video being played (the server's stream), for auto-sync */
+    playbackSrc: string;
+    /** The subtitles' lines, for auto-sync */
+    subtitleCues: Cue[];
 }
 
 const Controls = ({
@@ -69,6 +76,8 @@ const Controls = ({
     handleSkipForward,
     handleSkipBackward,
     onSubtitleRemoved,
+    playbackSrc,
+    subtitleCues,
 }: ControlsProps) => {
     const dispatch = useAppDispatch();
     const [searchParams] = useSearchParams();
@@ -89,6 +98,7 @@ const Controls = ({
     const selectedSubtitleFileId = useAppSelector(selectSelectedSubtitleFileId);
     const externalTorrent = useAppSelector(selectExternalTorrent);
     const settings = useAppSelector(selectSettings);
+    const autoSync = useSubtitleAutoSync(videoRef, playbackSrc, subtitleCues);
     
     // Try to get movie from store using slug, fallback to selectedMovie
     const slug = params.slug;
@@ -1208,13 +1218,40 @@ const Controls = ({
                             <span className='text-sm text-stone-400'>seconds</span>
                         </div>
                     </div>
-                    <Button
-                        onClick={(e) => {
-                            stop(e);
-                            dispatch(setSubtitleDelay(0));
-                        }}
-                        className='py-0 self-end bg-transparent hover:bg-stone-700 text-sm text-blue-500 gap-1 hover:text-blue-400'
-                    >Reset</Button>
+                    <div className='w-full flex items-center justify-between'>
+                        {/* Finds the delay from the movie's dialogue around here */}
+                        <Button
+                            onClick={(e) => {
+                                stop(e);
+                                autoSync.sync();
+                            }}
+                            disabled={!autoSync.isAvailable || autoSync.state.status === 'syncing'}
+                            title={autoSync.isAvailable
+                                ? 'Find the delay by listening to the dialogue around this point of the movie'
+                                : 'Auto-sync needs subtitles and a movie played by Strimz'}
+                            className='py-0 bg-transparent hover:bg-stone-700 text-sm text-blue-500 gap-1 hover:text-blue-400 disabled:opacity-60 disabled:hover:bg-transparent'
+                        >
+                            {autoSync.state.status === 'syncing'
+                                ? <LoadingIcon size={14} />
+                                : <MdAutoFixHigh />}
+                            {autoSync.state.status === 'syncing' ? 'Syncing…' : 'Auto-sync'}
+                        </Button>
+                        <Button
+                            onClick={(e) => {
+                                stop(e);
+                                dispatch(setSubtitleDelay(0));
+                            }}
+                            className='py-0 bg-transparent hover:bg-stone-700 text-sm text-blue-500 gap-1 hover:text-blue-400'
+                        >Reset</Button>
+                    </div>
+                    {(autoSync.state.status === 'done' || autoSync.state.status === 'failed') && (
+                        <p
+                            role='status'
+                            className={twMerge('w-full text-start text-xs', autoSync.state.status === 'done' ? 'text-green-400' : 'text-amber-300')}
+                        >
+                            {autoSync.state.message}
+                        </p>
+                    )}
                 </div>
 
                 <div className='w-full flex gap-4 items-center justify-between'>

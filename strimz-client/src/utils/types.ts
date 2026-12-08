@@ -39,6 +39,8 @@ export type DownloadProgressData = {
   peers: number;
   done: boolean;
   downloaded: number;
+  /** The torrent's whole size in bytes (older messages may lack it) */
+  length?: number;
   timeRemaining: number;
   fileName: string;
   paused: boolean;

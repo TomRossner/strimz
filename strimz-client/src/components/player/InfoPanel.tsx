@@ -8,6 +8,7 @@ import CloseButton from '../CloseButton';
 import Button from '../Button';
 import { MdOpenInNew } from 'react-icons/md';
 import { selectSettings } from '@/store/settings/settings.selectors';
+import { playingTorrent } from '@/utils/playingTorrent';
 import { msToReadableTime } from '@/utils/formatTime';
 
 interface MovieInfoPanelProps {
@@ -26,6 +27,14 @@ const MovieInfoPanel = ({ isOpen, downloadInfo, }: MovieInfoPanelProps) => {
     const downloadSpeed = downloadInfo ? formatBytesPerSecond(downloadInfo?.speed ?? 0) : 0;
 
     const { downloadsFolderPath } = useAppSelector(selectSettings);
+
+    // The torrent's own size: the store's selected torrent is the size the site lists for one
+    // quality, which may not be the release being played (e.g. its 1080p next to a 2160p download)
+    const totalSize = downloadInfo?.length
+        ? formatBytes(downloadInfo.length)
+        : downloadInfo?.done && downloadInfo.downloaded
+            ? formatBytes(downloadInfo.downloaded)
+            : playingTorrent(selectedTorrent, downloadInfo?.hash)?.size ?? '-';
 
     return (
         <div
@@ -69,7 +78,7 @@ const MovieInfoPanel = ({ isOpen, downloadInfo, }: MovieInfoPanelProps) => {
                 </p>
 
                 <p className='flex justify-between w-full items-center'>
-                    Downloaded: {formatBytes(downloadInfo?.downloaded ?? 0)} / {selectedTorrent?.size ?? '-'}
+                    Downloaded: {formatBytes(downloadInfo?.downloaded ?? 0)} / {totalSize}
                     
                     <Button
                         title='Open downloads folder'
