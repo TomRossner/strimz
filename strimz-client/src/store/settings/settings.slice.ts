@@ -14,6 +14,8 @@ export interface Settings {
     hardwareAcceleration: boolean;
     reopenLastTitle: boolean;
     alwaysOnTop: boolean;
+    /** "Play while you wait": Popcorn Catch while a movie loads */
+    popcornGame: boolean;
 }
 
 interface SettingsState {
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
     hardwareAcceleration: true,
     reopenLastTitle: false,
     alwaysOnTop: false,
+    popcornGame: true,
 }
 
 const initialState: SettingsState = {

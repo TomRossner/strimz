@@ -550,6 +550,20 @@ const SettingsPage = () => {
                         <OptionDescription>Jump back to the title you were watching the next time Strimz starts.</OptionDescription>
                     </div>
 
+                    <div className='flex w-full gap-2 flex-col'>
+                        <div className='w-full flex gap-4 items-center justify-between'>
+                            <span>Play while you wait</span>
+                            <div className='flex items-center gap-2'>
+                                <span>{formValues.popcornGame ? 'On' : 'Off'}</span>
+                                <div className="relative inline-block w-11 h-5">
+                                    <input id="popcornGame" type="checkbox" checked={formValues.popcornGame} onChange={() => setFormValues((values) => ({ ...values, popcornGame: !values.popcornGame }))} className="peer appearance-none w-11 h-5 bg-gray-100 rounded-full checked:bg-green-600 cursor-pointer" />
+                                    <label htmlFor="popcornGame" className="absolute top-0 left-0 w-5 h-5 bg-white rounded-full border border-slate-300 transition-transform duration-300 peer-checked:translate-x-6 cursor-pointer" />
+                                </div>
+                            </div>
+                        </div>
+                        <OptionDescription>Offer Popcorn Catch, a small game, when a movie takes a while to load or a download is slow.</OptionDescription>
+                    </div>
+
                     <div className='grow' />
 
                     {/* Always in view at the bottom of the screen while the form scrolls under it */}

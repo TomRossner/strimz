@@ -196,7 +196,7 @@ const SavedSubtitles = ({ folderPath }: SavedSubtitlesProps) => {
                                                 key={file.path}
                                                 className='group/file flex items-center gap-1.5 rounded-sm border border-stone-700 bg-stone-900 py-0.5 pl-1.5 pr-0.5 text-xs'
                                             >
-                                                <Flag code={file.lang ? resolveCountryCode(file.lang) : null} className='w-4 aspect-auto' />
+                                                <Flag code={file.lang ? resolveCountryCode(file.lang) : null} className='h-3 w-[18px] rounded-[2px] object-cover' />
                                                 <WithTooltip label={`${file.name} · ${formatBytes(file.size)}`}>
                                                     <span>{group.imdbCode ? languageName(file.lang) : file.name}</span>
                                                 </WithTooltip>

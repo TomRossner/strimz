@@ -30,6 +30,7 @@ import { DownloadProgressData } from './utils/types';
 import PersistedWatch from './components/PersistedWatch';
 import PageScroll from './components/PageScroll';
 import useUpdateEvents from './components/useUpdateEvents';
+import PopcornGameOverlay from './components/popcorn/PopcornGameOverlay';
 
 // Lazy load pages
 const SettingsPage = lazy(() => import('./pages/Settings'));
@@ -284,6 +285,7 @@ const MoviesPage = () => {
         <PlayTorrentPrompt />
       </Suspense>
       <VpnReminderDialog isActive={isVpnActive} />
+      <PopcornGameOverlay />
 
       <Menu />
       <Nav withSearchBar={pathname === '/'} />

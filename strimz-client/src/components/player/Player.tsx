@@ -38,6 +38,8 @@ import { Movie } from '../MovieCard';
 import { findPosterForRelease, releaseTitle } from '@/utils/downloadPoster';
 import { selectSubtitlesSize } from '@/store/movies/movies.selectors';
 import { useAudioTranscode } from './useAudioTranscode';
+import { getPopcornGame, usePopcornGame, usePopcornWait } from '@/utils/popcornGame';
+import PlayWhileWaitingButton from '../popcorn/PlayWhileWaitingButton';
 
 const coverOf = (movie: { large_cover_image?: string; medium_cover_image?: string; small_cover_image?: string }) =>
     movie.large_cover_image || movie.medium_cover_image || movie.small_cover_image || '';
@@ -109,6 +111,25 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     const [isVideoShown, setIsVideoShown] = useState<boolean>(false);
     const [playbackError, setPlaybackError] = useState('');
     const [isPlaying, setIsPlaying] = useState<boolean>(false);
+    // The movie stopped to buffer while playing (waiting, until it can play again)
+    const [isStalled, setIsStalled] = useState(false);
+
+    // Popcorn Catch, opened while waiting for this movie: the movie stays paused under it, and
+    // goes on when the game closes. A stall counts as a wait, so the game says when it's over.
+    const popcornGame = usePopcornGame();
+    const isGameOverMovie = popcornGame.open && popcornGame.origin === 'player';
+    usePopcornWait(isReadyToPlay && isStalled);
+    const resumeAfterGameRef = useRef(false);
+    useEffect(() => {
+        const video = videoRef.current;
+        if (isGameOverMovie) {
+            resumeAfterGameRef.current = true;
+            video?.pause();
+        } else if (resumeAfterGameRef.current) {
+            resumeAfterGameRef.current = false;
+            video?.play().catch(() => {});
+        }
+    }, [isGameOverMovie]);
 
     const [parsedSubtitles, setParsedSubtitles] = useState<Cue[]>([]);
     const [currentSubtitle, setCurrentSubtitle] = useState<string>('');
@@ -618,6 +639,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         setShowPlayNext(false);
         setIsReadyToPlay(false);
         setIsVideoShown(false);
+        setIsStalled(false);
         setPlaybackError('');
     }
 
@@ -1101,6 +1123,13 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             </div>
                         )}
 
+                        {/* Buffering in the middle of the movie: after a few seconds, a game to pass the time */}
+                        {isStalled && isVideoShown && !playbackError && (
+                            <div className='pointer-events-none absolute inset-x-0 bottom-28 z-40 flex justify-center'>
+                                <PlayWhileWaitingButton origin='player' className='pointer-events-auto bg-stone-900/90 shadow-lg' />
+                            </div>
+                        )}
+
                         <ShortcutActionDisplay
                             isVisible={hasUsedKeyboardShortcut}
                             isMuted={isMuted}
@@ -1116,11 +1145,22 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             lang={subsMetadata?.lang || undefined}
                             // No poster: the backdrop is low resolution and sized unlike the movie. The
                             // video fades in from black on its first frame instead.
-                            onPlaying={() => setIsVideoShown(true)}
+                            onPlaying={() => {
+                                setIsVideoShown(true);
+                                setIsStalled(false);
+                            }}
+                            onWaiting={() => setIsStalled(true)}
                             onCanPlay={(event) => {
                                 if (!event.currentTarget.seeking) setIsVideoShown(true);
+                                setIsStalled(false);
                             }}
-                            onPlayCapture={() => {
+                            onPlayCapture={(event) => {
+                                // Under Popcorn Catch the movie waits (autoplay included) until the game closes
+                                const game = getPopcornGame();
+                                if (game.open && game.origin === 'player') {
+                                    event.currentTarget.pause();
+                                    return;
+                                }
                                 if (!isPlaying) setIsPlaying(true);
                             }}
                             onPause={() => {

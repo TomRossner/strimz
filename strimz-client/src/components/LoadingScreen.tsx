@@ -10,6 +10,8 @@ import { selectSocket } from '@/store/socket/socket.selectors';
 import { formatBytesPerSecond } from '@/utils/bytes';
 import { DownloadProgressData } from '@/utils/types';
 import throttle from 'lodash.throttle';
+import { usePopcornWait } from '@/utils/popcornGame';
+import PlayWhileWaitingButton from './popcorn/PlayWhileWaitingButton';
 import {
   BUFFERING_STEP,
   failureTitle,
@@ -138,6 +140,10 @@ const LoadingScreen = ({ hash, phase = 'connecting', onRetry, onBack, playbackEr
     }
   }, [onRetry]);
 
+  // An open Popcorn Catch says when this wait is over, or that it failed. A failure still counts as
+  // waiting: the movie isn't ready, the screen only shows the error until "Try again" or "Go back".
+  usePopcornWait(!!hash, { failed: !!error });
+
   const elapsed = now - startedAt;
   const currentStep = isBuffering ? BUFFERING_STEP : status ? streamStepOf(status.stage) : 0;
   const peers = download?.peers || status?.peers || 0;
@@ -170,7 +176,7 @@ const LoadingScreen = ({ hash, phase = 'connecting', onRetry, onBack, playbackEr
         className={`h-[min(58vh,560px)] w-auto shrink-0 -rotate-[10deg] select-none ${error ? 'opacity-50 grayscale' : 'animate-pulse'}`}
       />
 
-      <div role='status' aria-live='polite' className='mt-3 flex w-[min(92vw,28rem)] flex-col items-center gap-3 text-center text-white'>
+      <div role='status' aria-live='polite' className='relative mt-3 flex w-[min(92vw,28rem)] flex-col items-center gap-3 text-center text-white'>
         <h2 className={`text-2xl font-semibold ${error ? 'text-red-300' : ''}`}>{headline}</h2>
 
         {error ? (
@@ -204,8 +210,12 @@ const LoadingScreen = ({ hash, phase = 'connecting', onRetry, onBack, playbackEr
                 </li>
               ))}
             </ol>
-            <p className='text-sm text-stone-300'>{statusLine}</p>
-            {hint && <p className='text-xs text-stone-500'>{hint}</p>}
+            <p className='max-w-full truncate text-sm text-stone-300' title={statusLine}>{statusLine}</p>
+            {/* Out of the flow, under the status: what shows up later doesn't move the page */}
+            <div className='absolute inset-x-0 top-full mt-3 flex flex-col items-center gap-3'>
+              {hint && <p className='text-xs text-stone-500'>{hint}</p>}
+              <PlayWhileWaitingButton origin='player' />
+            </div>
           </>
         ) : (
           <p className='text-sm text-stone-300'>Opening the file...</p>

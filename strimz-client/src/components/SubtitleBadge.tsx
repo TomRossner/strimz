@@ -27,7 +27,7 @@ const SubtitleBadge = ({ subtitle, className }: { subtitle?: WatchedSubtitle | n
 
     return (
         <span className={twMerge('absolute z-10 bottom-2.5 left-1.5 flex', className)}>
-            <Flag code={country} title={label} fallback={text} className='w-5 rounded-[2px] shadow-md ring-1 ring-black/50' />
+            <Flag code={country} title={label} fallback={text} className='h-[14px] w-[21px] rounded-[2px] object-cover shadow-md ring-1 ring-black/50' />
         </span>
     );
 };

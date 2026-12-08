@@ -16,6 +16,7 @@ const store = new ElectronStore({
         hardwareAcceleration: true,
         reopenLastTitle: false,
         alwaysOnTop: false,
+        popcornGame: true,
     },
 });
 

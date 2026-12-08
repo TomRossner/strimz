@@ -19,6 +19,7 @@ import { getDefaultSubtitlesPath } from '@/services/subtitles';
 import { resolveCountryCode } from '@/utils/detectLanguage';
 import { subtitleLanguageName } from '@/utils/languages';
 import Flag from '@/components/Flag';
+import PlayWhileWaitingButton from '@/components/popcorn/PlayWhileWaitingButton';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { selectSettings } from '@/store/settings/settings.selectors';
 import { selectSocket } from '@/store/socket/socket.selectors';
@@ -70,6 +71,9 @@ const posterForDownload = (name: string, hash: string | undefined, cachedPoster:
         || savedPosters[name.toLowerCase()]
         || undefined;
 };
+
+// Below this, a download is slow enough to offer Popcorn Catch
+const SLOW_DOWNLOAD_BYTES_PER_SECOND = 200 * 1024;
 
 type CombinedDownload = {
     hash?: string;
@@ -1139,6 +1143,10 @@ const DownloadsPage = () => {
         const showFileName = !!download.name && !collectionKey(download.name) && download.name !== displayTitle;
         const isFindingPeers = !isCompleted && !!pendingStatus;
         const isRetrying = !!(download.hash && retrying[download.hash]);
+        // Still looking for peers, or crawling: a game to pass the time
+        const isSlow = !isCompleted && !isPendingVerification && !isStopped && (
+            isFindingPeers || (hasHash && !view.paused && !view.isQueued && view.progress < 1 && view.speed < SLOW_DOWNLOAD_BYTES_PER_SECOND)
+        );
         const imdbCode = savedSubtitles.size > 0 ? imdbCodeOf(download) : undefined;
         const savedLangs = (imdbCode && savedSubtitles.get(imdbCode)) || [];
 
@@ -1198,7 +1206,7 @@ const DownloadsPage = () => {
                                                         {lang.toUpperCase()}
                                                     </span>
                                                 )}
-                                                className='w-4 aspect-auto rounded-[2px]'
+                                                className='h-3 w-[18px] rounded-[2px] object-cover'
                                             />
                                         );
                                     })}
@@ -1298,7 +1306,9 @@ const DownloadsPage = () => {
                         />
                     )}
 
-                    <div className='mt-auto flex justify-end'>
+                    {/* One row whatever shows in it, so the card keeps its height */}
+                    <div className='mt-auto flex justify-end gap-2'>
+                        {isSlow && <PlayWhileWaitingButton origin='downloads' delayMs={0} />}
                         {hasHash && download.hash && !isFindingPeers && !isStopped && (
                             <Button
                                 onClick={() => handlePlay(download.slug, download.hash, download.title, '', download.filePath, download.name)}

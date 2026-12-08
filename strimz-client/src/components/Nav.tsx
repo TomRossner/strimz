@@ -144,7 +144,7 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
 
 
       {withSearchBar && (
-        <section id='searchSection' className='flex w-full md:w-fit items-center gap-2'>
+        <section id='searchSection' className='flex min-w-0 shrink w-full md:w-fit items-center gap-2'>
           <Button
             title='Filters'
             onMouseDown={handleOpen}
