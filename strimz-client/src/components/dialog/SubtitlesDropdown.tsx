@@ -12,6 +12,11 @@ interface SubtitleFile {
     fileId: string;
     fileName: string;
     uploadDate: string;
+    /** OpenSubtitles rating, 0-10, and its votes (lists saved by older versions have none) */
+    rating?: number;
+    votes?: number;
+    downloads?: number;
+    machineTranslated?: boolean;
 }
 
 interface SubtitleDropdownProps {
@@ -249,9 +254,21 @@ const SubtitleDropdown = ({ languages, languageFiles, onSelect, isLoading, isDow
                                                 )}
                                                 <span>{`${label}-${index + 1}`}</span>
                                             </span>
-                                            {formattedDate && (
-                                                <span className="text-stone-400 text-[10px]">{formattedDate}</span>
-                                            )}
+                                            {/* The list comes best first (rating, then downloads): show why */}
+                                            <span className="flex items-center gap-2 text-[10px] text-stone-400">
+                                                {file.machineTranslated && (
+                                                    <span title="Machine translated" className="rounded-sm border border-stone-500 px-1 leading-tight">MT</span>
+                                                )}
+                                                {!!file.votes && !!file.rating && (
+                                                    <span
+                                                        title={`Rated ${file.rating}/10 by ${file.votes} ${file.votes === 1 ? 'person' : 'people'}`}
+                                                        className={isFileSelected ? 'text-white' : 'text-amber-300'}
+                                                    >
+                                                        ★ {file.rating.toFixed(1)}
+                                                    </span>
+                                                )}
+                                                {formattedDate && <span>{formattedDate}</span>}
+                                            </span>
                                         </Button>
                                     );
                                 })}

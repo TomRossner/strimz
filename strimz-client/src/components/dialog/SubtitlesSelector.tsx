@@ -17,6 +17,11 @@ interface SubtitleFile {
     fileId: string;
     fileName: string;
     uploadDate: string;
+    /** OpenSubtitles rating, 0-10, and its votes (lists saved by older versions have none) */
+    rating?: number;
+    votes?: number;
+    downloads?: number;
+    machineTranslated?: boolean;
 }
 
 interface SubtitlesSelectorProps {

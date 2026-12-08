@@ -40,7 +40,7 @@ interface MoviesState {
   vttSubtitlesContent: string | null;
   availableSubtitlesLanguages: string[];
   unavailableSubtitlesLanguages: string[];
-  languageFiles: Record<string, Array<{ fileId: string, fileName: string, uploadDate: string }>>;
+  languageFiles: Record<string, Array<{ fileId: string, fileName: string, uploadDate: string, rating?: number, votes?: number, downloads?: number, machineTranslated?: boolean }>>;
   trailerCode: string | null;
 }
 
@@ -378,7 +378,7 @@ const moviesSlice = createSlice({
     setUnavailableSubtitlesLanguages(state, action: PayloadAction<string[]>) {
       state.unavailableSubtitlesLanguages = action.payload;
     },
-    setLanguageFiles(state, action: PayloadAction<Record<string, Array<{ fileId: string, fileName: string, uploadDate: string }>>>) {
+    setLanguageFiles(state, action: PayloadAction<Record<string, Array<{ fileId: string, fileName: string, uploadDate: string, rating?: number, votes?: number, downloads?: number, machineTranslated?: boolean }>>>) {
       state.languageFiles = action.payload;
     },
     setTrailerCode(state, action: PayloadAction<string | null>) {

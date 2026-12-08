@@ -37,6 +37,39 @@ for (const packagePath of possiblePaths) {
 const version = process.env.APP_VERSION || packageVersion;
 const USER_AGENT = version ? `Strimz v${version}` : 'Strimz';
 
+export type SubtitleFileInfo = {
+    fileId: string;
+    fileName: string;
+    uploadDate: string;
+    /** OpenSubtitles rating, 0-10 (0: not rated) */
+    rating: number;
+    votes: number;
+    downloads: number;
+    machineTranslated: boolean;
+};
+
+// A rating counts for more the more votes it has: one 10/10 vote doesn't beat a 9 from 40 votes.
+// Each file starts as if it had RATING_PRIOR_VOTES votes of RATING_PRIOR (an average subtitle).
+const RATING_PRIOR = 6;
+const RATING_PRIOR_VOTES = 3;
+
+const ratingScore = (file: SubtitleFileInfo) => (
+    file.votes > 0
+        ? (file.rating * file.votes + RATING_PRIOR * RATING_PRIOR_VOTES) / (file.votes + RATING_PRIOR_VOTES)
+        : RATING_PRIOR
+);
+
+/**
+ * Best subtitle files first: human-made before machine-translated, then by rating (weighted by
+ * its votes), then the most downloaded, then the newest.
+ */
+export const compareSubtitleFiles = (a: SubtitleFileInfo, b: SubtitleFileInfo) => (
+    Number(a.machineTranslated) - Number(b.machineTranslated)
+    || ratingScore(b) - ratingScore(a)
+    || b.downloads - a.downloads
+    || (Date.parse(b.uploadDate) || 0) - (Date.parse(a.uploadDate) || 0)
+);
+
 export const searchSubtitles = async (id: string, lang: string) => {
     const options = {
         method: 'GET',
@@ -65,7 +98,7 @@ export const searchSubtitlesByImdbId = async (
     imdbId: string,
     trustedSources: string = "include", // Changed from "only" to "include" to get all subtitles
     type: string = "movie"
-): Promise<{ languages: string[], languageFiles: Record<string, Array<{ fileId: string, fileName: string, uploadDate: string }>> }> => {
+): Promise<{ languages: string[], languageFiles: Record<string, SubtitleFileInfo[]> }> => {
     try {
         const apiKey = process.env.OPENSUBTITLES_KEY;
         if (!apiKey) {
@@ -74,7 +107,7 @@ export const searchSubtitlesByImdbId = async (
 
         // OpenSubtitles REST API endpoint - fetch all pages to get all unique languages
         const languages = new Set<string>();
-        const languageFiles: Record<string, Array<{ fileId: string, fileName: string, uploadDate: string }>> = {};
+        const languageFiles: Record<string, SubtitleFileInfo[]> = {};
         
         // Fetch first page to get pagination info
         // Note: Remove trusted_sources filter to get ALL subtitles (not just trusted ones)
@@ -258,17 +291,29 @@ export const searchSubtitlesByImdbId = async (
                 
                 // Add each file for this language (avoid duplicates)
                 // Get upload date from subtitle attributes
-                const uploadDate = subtitle.attributes?.upload_date || '';
+                const attributes = subtitle.attributes || {};
+                const uploadDate = attributes.upload_date || '';
+                // How good it is: its rating (0-10) and votes, how often it was downloaded, and
+                // whether a machine translated it
+                const quality = {
+                    rating: Number(attributes.ratings) || 0,
+                    votes: Number(attributes.votes) || 0,
+                    downloads: Number(attributes.download_count) || 0,
+                    machineTranslated: !!(attributes.machine_translated || attributes.ai_translated),
+                };
                 files.forEach((file: any) => {
                     const fileId = file.file_id?.toString();
                     const fileName = file.file_name || '';
                     if (fileId && !languageFiles[normalized].some(f => f.fileId === fileId)) {
-                        languageFiles[normalized].push({ fileId, fileName, uploadDate });
+                        languageFiles[normalized].push({ fileId, fileName, uploadDate, ...quality });
                     }
                 });
             }
         });
         
+        // Best first in each language
+        Object.values(languageFiles).forEach((files) => files.sort(compareSubtitleFiles));
+
         console.log(`[OpenSubtitles API] Found ${languages.size} unique languages from ${allSubtitles.length} subtitles across ${totalPages} pages`);
 
         // Prioritize common languages
