@@ -2,7 +2,16 @@ import axios from 'axios';
 import { API_URL } from '@/utils/constants';
 import { getLibrarySnapshot } from '@/services/library';
 
-const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Accents, "&" and apostrophes as the catalogue and release names differ on them:
+// "Schindlers List" is "Schindler's List", "Asterix & Obelix" is "Astérix and Obélix"
+const normalize = (value: string) => value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/['\u2019\u2018`]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 
 // Where a release name stops being the title: quality, source, codec, language, edition...
 const RELEASE_TAG = /\b(?:2160p|1080p|720p|576p|480p|4k|uhd|hdr\d*|dv|blu-?ray|bdrip|brrip|bd|web-?dl|web-?rip|web|hdrip|hdtv|dvd-?rip|dvd|dvdscr|hdcam|cam|ts|x264|x265|h\.?264|h\.?265|hevc|avc|xvid|divx|10bit|aac\d*|ac3|dts(?:-hd)?|ddp?\d?|truehd|atmos|5\.1|7\.1|french|truefrench|vff|vfq|vfi|vostfr|vo|multi|subbed|dubbed|ita|eng|spa|ger|german|extended|unrated|remastered|directors? cut|imax|proper|repack|limited|internal|complete)\b/i;

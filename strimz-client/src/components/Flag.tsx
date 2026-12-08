@@ -1,3 +1,4 @@
+import { ReactNode } from 'react';
 import WithTooltip from './WithTooltip';
 import al from 'svg-country-flags/svg/al.svg';
 import ba from 'svg-country-flags/svg/ba.svg';
@@ -63,11 +64,13 @@ type FlagProps = {
     code?: string | null;
     title?: string;
     className?: string;
+    /** Shown instead when there is no flag for the code */
+    fallback?: ReactNode;
 };
 
-const Flag = ({ code, title, className }: FlagProps) => {
+const Flag = ({ code, title, className, fallback = null }: FlagProps) => {
     const src = code ? flags[code.toLowerCase()] : '';
-    if (!src) return null;
+    if (!src) return <>{fallback}</>;
 
     // The label is shown with the app tooltip rather than a native title
     return (

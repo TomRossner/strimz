@@ -21,6 +21,8 @@ import { BsArrowCounterclockwise, BsInfoCircle, BsPlayFill, BsTrash } from 'reac
 import { BiMoviePlay } from 'react-icons/bi';
 import { useNavigate } from 'react-router-dom';
 import { useMissingPosters } from '@/components/useMissingPosters';
+import WithTooltip from '@/components/WithTooltip';
+import SubtitleBadge from '@/components/SubtitleBadge';
 
 /** The same columns as the library's movie grid */
 const GRID_CLASS = 'grid grid-cols-3 xs:grid-cols-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 2xl:grid-cols-8 gap-3 w-full';
@@ -59,7 +61,6 @@ const HistoryCard = ({ item, onPlay, onDetails, onRemove }: HistoryCardProps) =>
                 <button
                     type='button'
                     onClick={() => onPlay(item, watched)}
-                    title={`${actionLabel} ${title}`}
                     aria-label={`${actionLabel} ${title}`}
                     className='absolute inset-0 cursor-pointer'
                 >
@@ -71,15 +72,20 @@ const HistoryCard = ({ item, onPlay, onDetails, onRemove }: HistoryCardProps) =>
                         </span>
                     )}
                     <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
-                        <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
-                            {watched
-                                ? <BsArrowCounterclockwise className='text-2xl' />
-                                : <BsPlayFill className='ml-0.5 text-3xl' />}
-                        </span>
+                        {/* The tooltip on the play button itself, not the whole poster */}
+                        <WithTooltip label={`${actionLabel} ${title}`}>
+                            <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
+                                {watched
+                                    ? <BsArrowCounterclockwise className='text-2xl' />
+                                    : <BsPlayFill className='ml-0.5 text-3xl' />}
+                            </span>
+                        </WithTooltip>
                     </span>
                 </button>
 
                 {quality && <QualityBadge quality={quality} className='pointer-events-none absolute z-10 top-1.5 right-1.5' />}
+                {/* The subtitles resuming brings back */}
+                <SubtitleBadge subtitle={item.subtitle} />
                 {watched && (
                     <span className='pointer-events-none absolute z-10 top-1.5 left-1.5 select-none rounded-sm border border-green-400 bg-black/70 px-1.5 py-0.5 text-xs font-semibold uppercase leading-none tracking-wide text-green-300 backdrop-blur-sm'>
                         Watched
@@ -115,19 +121,12 @@ const HistoryCard = ({ item, onPlay, onDetails, onRemove }: HistoryCardProps) =>
                 )}
             </div>
 
-            {/* Always two lines tall, so the rows below line up on every card */}
+            {/* Always two lines tall, so the cards in a row line up */}
             <p className='mt-1.5 min-h-10 text-sm leading-5 text-white line-clamp-2' title={title}>{title}</p>
             <p className='truncate text-xs text-stone-400'>
                 {subtitle}
                 {isEpisode ? ' · Episode' : ''}
             </p>
-            <Button
-                onClick={() => onPlay(item, watched)}
-                className={`mt-2 w-full gap-1.5 text-sm font-medium text-white ${watched ? 'bg-stone-700 hover:bg-stone-600' : 'bg-blue-600 hover:bg-blue-500'}`}
-            >
-                {watched ? <BsArrowCounterclockwise /> : <BsPlayFill />}
-                {actionLabel}
-            </Button>
         </div>
     );
 };
@@ -193,7 +192,7 @@ const HistoryPage = () => {
                     {history.length > 0 && (
                         <Button onClick={() => setConfirmClear(true)} className='gap-1.5 text-sm bg-stone-800'>
                             <BsTrash />
-                            Clear
+                            Clear history
                         </Button>
                     )}
                 </PageTitle>

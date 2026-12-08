@@ -1174,7 +1174,7 @@ const Controls = ({
                     <p className='text-start w-full text-base text-white flex items-center justify-between'>
                         Subtitles
 
-                        <CloseButton onClose={() => dispatch(closeModal('subtitlesSelectorTab'))} className='md:block absolute top-2 right-2 text-sm p-1 z-0' />
+                        <CloseButton onClose={() => dispatch(closeModal('subtitlesSelectorTab'))} className='md:flex absolute top-2 right-2 text-sm p-1 z-0' />
                     </p>
                     
                     <div className='border-y border-stone-500 py-2 flex flex-col gap-2'>

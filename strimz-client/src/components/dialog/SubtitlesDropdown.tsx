@@ -7,6 +7,10 @@ import { twMerge } from 'tailwind-merge';
 import { useAppSelector } from '@/store/hooks';
 import { selectSubtitleLang, selectSelectedSubtitleFileId } from '@/store/movies/movies.selectors';
 import LoadingIcon from '../LoadingIcon';
+import WithTooltip from '../WithTooltip';
+
+/** One decimal, none when it's round: 8 → "8", 7.5 → "7.5", 7.96 → "8" */
+const formatRating = (rating: number) => String(Number(rating.toFixed(1)));
 
 interface SubtitleFile {
     fileId: string;
@@ -257,15 +261,16 @@ const SubtitleDropdown = ({ languages, languageFiles, onSelect, isLoading, isDow
                                             {/* The list comes best first (rating, then downloads): show why */}
                                             <span className="flex items-center gap-2 text-[10px] text-stone-400">
                                                 {file.machineTranslated && (
-                                                    <span title="Machine translated" className="rounded-sm border border-stone-500 px-1 leading-tight">MT</span>
+                                                    <WithTooltip label="Machine translated: may be less accurate">
+                                                        <span className="rounded-sm border border-stone-500 px-1 leading-tight">MT</span>
+                                                    </WithTooltip>
                                                 )}
                                                 {!!file.votes && !!file.rating && (
-                                                    <span
-                                                        title={`Rated ${file.rating}/10 by ${file.votes} ${file.votes === 1 ? 'person' : 'people'}`}
-                                                        className={isFileSelected ? 'text-white' : 'text-amber-300'}
-                                                    >
-                                                        ★ {file.rating.toFixed(1)}
-                                                    </span>
+                                                    <WithTooltip label={`Rated ${formatRating(file.rating)}/10 by ${file.votes} ${file.votes === 1 ? 'person' : 'people'} on OpenSubtitles`}>
+                                                        <span className={isFileSelected ? 'text-white' : 'text-amber-300'}>
+                                                            ★ {formatRating(file.rating)}
+                                                        </span>
+                                                    </WithTooltip>
                                                 )}
                                                 {formattedDate && <span>{formattedDate}</span>}
                                             </span>

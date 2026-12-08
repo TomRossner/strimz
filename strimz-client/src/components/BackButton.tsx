@@ -14,7 +14,7 @@ const BackButton = ({title = 'Back', className, cb = () => {}}: ButtonHTMLAttrib
         icon={<BiChevronLeft />}
         onClose={handleClick}
         className={twMerge(`
-          md:block
+          md:flex
           w-fit
           z-0
           py-1

@@ -52,7 +52,7 @@ const MovieInfoPanel = ({ isOpen, downloadInfo, }: MovieInfoPanelProps) => {
                 <span className='text-sm'>Download info</span>
                 <CloseButton
                     onClose={() => dispatch(closeModal('movieDownloadInfo'))}
-                    className='md:block absolute top-0.5 right-0 text-xs p-0.5'
+                    className='md:flex absolute top-0.5 right-0 text-xs p-0.5'
                 />
             </div>
             {downloadInfo?.fileName && (

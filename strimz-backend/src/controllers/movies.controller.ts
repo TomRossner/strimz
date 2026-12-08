@@ -429,7 +429,7 @@ const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p";
 
 let inTheatresCache: InTheatresCache | null = null;
 
-const mapWithConcurrency = async <T, R>(
+export const mapWithConcurrency = async <T, R>(
     items: T[],
     concurrency: number,
     mapper: (item: T) => Promise<R>
@@ -498,7 +498,7 @@ const toTheatricalMovie = (movie: TmdbNowPlayingMovie, imdbId?: string): Record<
     };
 };
 
-const findYtsMovieByImdb = async (imdbId: string): Promise<Record<string, unknown> | null> => {
+export const findYtsMovieByImdb = async (imdbId: string): Promise<Record<string, unknown> | null> => {
     const response = await yts.getMovies({
         query_term: imdbId,
         limit: 5,
@@ -650,6 +650,94 @@ export const getMoviesInTheatres = async (_req: Request, res: Response): Promise
     }
 };
 
+const TRENDING_CACHE_MS = 6 * 60 * 60 * 1000;
+// Eight pages: most trending films are also in theatres (left out, they have their own row) and
+// many aren't in the catalogue; deeper in the list are the older films people are watching
+const TRENDING_PAGES = 8;
+const TRENDING_LIMIT = 20;
+
+let trendingCache: { movies: Record<string, unknown>[]; expiresAt: number } | null = null;
+let trendingRequest: Promise<Record<string, unknown>[]> | null = null;
+
+/** TMDB's trending movies this week that are in the catalogue with torrents, in TMDB's order */
+const loadTrendingMovies = async (): Promise<Record<string, unknown>[]> => {
+    if (!TMDB_BASE || !TMDB_READ_ACCESS_TOKEN) throw new Error("TMDB service not configured");
+
+    const pages = await Promise.all(
+        Array.from({ length: TRENDING_PAGES }, (_, index) => (
+            tmdbGet<{ results?: { id: number; title?: string }[] }>('/trending/movie/week', { language: 'en-US', page: index + 1 })
+        ))
+    );
+    // Already in the "In theatres" row: not shown twice
+    const inTheatres = await ensureInTheatresMovies().catch(() => [] as Record<string, unknown>[]);
+    const inTheatresTitles = new Set(inTheatres.map((movie) => String(movie.title || '').toLowerCase()).filter(Boolean));
+    const inTheatresImdb = new Set(inTheatres.map((movie) => movie.imdb_code).filter(Boolean));
+
+    const trending = pages.flatMap(({ data }) => data.results ?? [])
+        .filter((movie) => Number.isFinite(movie.id) && !inTheatresTitles.has(String(movie.title || '').toLowerCase()));
+
+    // In TMDB's order, a batch at a time, until the row is full: most aren't in the catalogue, and
+    // checking all of them (over a hundred) takes long
+    const found = new Map<string, Record<string, unknown>>();
+    const batchSize = IN_THEATRES_LOOKUP_CONCURRENCY * 2;
+    for (let start = 0; start < trending.length && found.size < TRENDING_LIMIT; start += batchSize) {
+        const matched = await mapWithConcurrency(trending.slice(start, start + batchSize), IN_THEATRES_LOOKUP_CONCURRENCY, async (movie) => {
+            try {
+                const { data: ids } = await tmdbGet<{ imdb_id?: string | null }>(`/movie/${movie.id}/external_ids`);
+                return ids.imdb_id?.startsWith('tt') ? await findYtsMovieByImdb(ids.imdb_id) : null;
+            } catch {
+                return null;
+            }
+        });
+        matched.forEach((movie) => {
+            if (!movie || inTheatresImdb.has(movie.imdb_code)) return;
+            const key = String(movie.imdb_code || movie.id);
+            if (!found.has(key)) found.set(key, movie);
+        });
+    }
+    const movies = Array.from(found.values()).slice(0, TRENDING_LIMIT);
+
+    console.log(`Trending: ${trending.length} titles not in theatres, ${movies.length} available to stream`);
+    trendingCache = { movies, expiresAt: Date.now() + TRENDING_CACHE_MS };
+    return movies;
+};
+
+/**
+ * GET /api/movies/trending
+ * The movies trending this week (TMDB) that can be streamed: { movies }. Refreshed every few hours.
+ */
+const ensureTrendingMovies = (): Promise<Record<string, unknown>[]> => {
+    if (trendingCache && trendingCache.expiresAt > Date.now()) return Promise.resolve(trendingCache.movies);
+    if (!trendingRequest) {
+        trendingRequest = loadTrendingMovies().finally(() => {
+            trendingRequest = null;
+        });
+    }
+    return trendingRequest;
+};
+
+/**
+ * Builds the Library's "In theatres" and "Trending this week" rows when the server starts, so they
+ * are usually ready by the time the Library opens: each takes several seconds the first time.
+ */
+export const warmHomeRails = () => {
+    if (!TMDB_BASE || !TMDB_READ_ACCESS_TOKEN) return;
+    ensureInTheatresMovies()
+        .catch(() => undefined)
+        .then(() => ensureTrendingMovies())
+        .catch((error) => console.error("Warming the Library rows failed:", error instanceof Error ? error.message : error));
+};
+
+export const getTrendingMovies = async (_req: Request, res: Response): Promise<Response | void> => {
+    try {
+        return res.status(200).json({ movies: await ensureTrendingMovies() });
+    } catch (error) {
+        console.error("Trending error:", error instanceof Error ? error.message : error);
+        const status = error instanceof Error && error.message === "TMDB service not configured" ? 503 : 502;
+        return res.status(status).json({ error: "Failed fetching trending movies", movies: [] });
+    }
+};
+
 export const getMovies = async (req: Request, res: Response) => {
     try {
         const {ids} = req.body;
@@ -764,10 +852,26 @@ const normalizeTitle = (value: string) => value
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
+    // Release names drop apostrophes: "Schindlers List" is "Schindler's List"
+    .replace(/['\u2019\u2018`]/g, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
-const tmdbGet = <T>(path: string, params: Record<string, string | number | undefined> = {}) => axios.get<T>(`${TMDB_BASE}${path}`, {
+/** How many of the wanted title's words a movie's title (or original title) has, from 0 to 1 */
+const wordOverlap = (wanted: string, movie: TmdbMovie) => {
+    const words = new Set(wanted.split(' ').filter(Boolean));
+    if (!words.size) return 0;
+    const have = new Set(`${normalizeTitle(movie.title || '')} ${normalizeTitle(movie.original_title || '')}`.split(' '));
+    let shared = 0;
+    words.forEach((word) => { if (have.has(word)) shared += 1; });
+    return shared / words.size;
+};
+
+// Most of the words: "Harry Potter and the Sorcerers Stone" is "...the Philosopher's Stone",
+// "Jurassic Park II The Lost World" is "The Lost World: Jurassic Park"
+const CLOSE_TITLE_OVERLAP = 0.6;
+
+export const tmdbGet = <T>(path: string, params: Record<string, string | number | undefined> = {}) => axios.get<T>(`${TMDB_BASE}${path}`, {
     params,
     headers: { accept: 'application/json', Authorization: `Bearer ${TMDB_READ_ACCESS_TOKEN}` },
     timeout: 10000,
@@ -786,8 +890,14 @@ const toPosterResult = (movie: TmdbMovie, imdbCode?: string): PosterResult | nul
         : null
 );
 
-/** The search result that is this movie: same title (or original title), and the same year when it is known */
-const pickSearchResult = (results: TmdbMovie[], title: string, year?: number, requirePoster = true) => {
+/**
+ * The search result that is this movie: same title (or original title), and the same year when
+ * it is known. Failing that, with a year: TMDB's best result of that exact year when it has most
+ * of the title's words (another country's title, a misspelling), or when it is the only one (a
+ * translated title: "Die Besucher" is "Les Visiteurs"; TMDB matched it on its other titles).
+ * fromYearSearch: the results are TMDB's search for that year (not the search without one).
+ */
+const pickSearchResult = (results: TmdbMovie[], title: string, year?: number, requirePoster = true, fromYearSearch = false) => {
     const wanted = normalizeTitle(title);
     const candidates = requirePoster ? results.filter((movie) => movie.poster_path) : results;
     const sameTitle = candidates.filter((movie) => (
@@ -795,9 +905,15 @@ const pickSearchResult = (results: TmdbMovie[], title: string, year?: number, re
     ));
     if (year) {
         // Release dates differ by country: a year either side still counts
-        return sameTitle.find((movie) => yearOf(movie) === year)
-            || sameTitle.find((movie) => Math.abs((yearOf(movie) ?? 0) - year) <= 1)
-            || null;
+        const exact = sameTitle.find((movie) => yearOf(movie) === year)
+            || sameTitle.find((movie) => Math.abs((yearOf(movie) ?? 0) - year) <= 1);
+        if (exact) return exact;
+
+        const sameYear = candidates.filter((movie) => yearOf(movie) === year);
+        const best = sameYear[0];
+        if (!best) return null;
+        if (wordOverlap(wanted, best) >= CLOSE_TITLE_OVERLAP) return best;
+        return fromYearSearch && results.length === 1 ? best : null;
     }
     // No year: only a title that leaves no doubt (one match, or by far the best known)
     return sameTitle.length === 1 ? sameTitle[0] : (sameTitle.sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))[0] ?? null);
@@ -844,7 +960,7 @@ export const getPoster = async (req: Request, res: Response): Promise<Response |
                 language: 'en-US',
             });
             let { data } = await search(year);
-            let movie = pickSearchResult(data.results ?? [], title, year);
+            let movie = pickSearchResult(data.results ?? [], title, year, true, !!year);
             // The year in a release name is sometimes off by one (a festival or local release)
             if (!movie && year) {
                 ({ data } = await search());
@@ -896,7 +1012,7 @@ export const identifyMovie = async (req: Request, res: Response): Promise<Respon
             language: 'en-US',
         });
         let { data } = await search(year);
-        let movie = pickSearchResult(data.results ?? [], title, year, false);
+        let movie = pickSearchResult(data.results ?? [], title, year, false, !!year);
         if (!movie && year) {
             ({ data } = await search());
             movie = pickSearchResult(data.results ?? [], title, year, false);

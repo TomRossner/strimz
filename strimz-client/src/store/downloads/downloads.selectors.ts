@@ -9,3 +9,12 @@ export const selectIsLoadingDownloads = (state: RootState) => state.downloads.is
 export const selectDownloadedFiles = (state: RootState) => state.downloads.downloadedFiles;
 export const selectIsLoadingDownloadedFiles = (state: RootState) => state.downloads.isLoadingDownloadedFiles;
 export const selectDownloadedFilesError = (state: RootState) => state.downloads.downloadedFilesError;
+/** Downloads still running: not finished and not paused (queued ones included), and those still looking for peers */
+export const selectActiveDownloadsCount = (state: RootState) => {
+    const hashes = new Set<string>();
+    state.downloads.downloads.forEach((download) => {
+        if (!download.done && (download.progress ?? 0) < 1 && !download.paused) hashes.add(download.hash.toLowerCase());
+    });
+    state.downloads.pendingDownloads.forEach((pending) => hashes.add(pending.hash.toLowerCase()));
+    return hashes.size;
+};

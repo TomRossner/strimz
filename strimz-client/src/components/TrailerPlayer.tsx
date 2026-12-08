@@ -63,7 +63,7 @@ const TrailerPlayer = ({yt_trailer_code, title, isOpen}: TrailerPlayerProps) => 
     if (!yt_trailer_code || !yt_trailer_code.trim()) {
         return (
             <Dialog size='large' isOpen={isOpen} className="!z-[60]">
-                <CloseButton onClose={handleClose} className="absolute top-1 right-1 p-1 border-slate-100 md:block border text-xl" />
+                <CloseButton onClose={handleClose} className="absolute top-1 right-1 p-1 border-slate-100 md:flex border text-xl" />
                 <div className="w-full aspect-video flex items-center justify-center bg-black text-white">
                     <p>Trailer not available</p>
                 </div>
@@ -73,7 +73,7 @@ const TrailerPlayer = ({yt_trailer_code, title, isOpen}: TrailerPlayerProps) => 
 
   return (
     <Dialog size='large' isOpen={isOpen} className="!z-[60]">
-        <CloseButton onClose={handleClose} className="absolute top-1 right-1 p-1 border-slate-100 md:block border text-xl" />
+        <CloseButton onClose={handleClose} className="absolute top-1 right-1 p-1 border-slate-100 md:flex border text-xl" />
         <iframe
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowFullScreen

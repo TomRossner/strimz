@@ -1,4 +1,4 @@
-import { ipcMain, dialog, shell, BrowserWindow, app, Notification } from 'electron';
+import { ipcMain, dialog, shell, BrowserWindow, app, Notification, clipboard } from 'electron';
 import store from '../store.js';
 import path from 'path';
 import fs from 'fs';
@@ -13,6 +13,8 @@ import iconv from "iconv-lite";
 import { convertSRTtoVTT, waitForFile } from './utils.js';
 
 const { autoUpdater } = electronUpdater;
+
+const SUBTITLE_EXTENSIONS = new Set(['.srt', '.vtt', '.ass', '.ssa', '.sub']);
 
 export function attachIPCHandlers(isDev, updateState) {
   ipcMain.handle('get-auto-install-setting', () => {
@@ -56,6 +58,9 @@ export function attachIPCHandlers(isDev, updateState) {
     return res.filePaths[0];
   });
 
+  // The clipboard's text, for paste buttons (the app's inputs have no right-click menu)
+  ipcMain.handle('read-clipboard-text', () => clipboard.readText());
+
   ipcMain.handle('open-subtitle-file-dialog', async () => {
     const res = await dialog.showOpenDialog({
       properties: ['openFile'],
@@ -91,6 +96,43 @@ export function attachIPCHandlers(isDev, updateState) {
     } catch (err) {
       console.error('Failed to read subtitle file:', err);
       return null;
+    }
+  });
+
+  // The subtitle files in a folder (not its subfolders), for Settings' "Saved subtitles"
+  ipcMain.handle('list-subtitle-files', async (event, dir) => {
+    if (typeof dir !== 'string' || !dir) return [];
+    try {
+      const entries = await fsPromises.readdir(dir, { withFileTypes: true });
+      const files = await Promise.all(entries
+        .filter((entry) => entry.isFile() && SUBTITLE_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+        .map(async (entry) => {
+          const filePath = path.join(dir, entry.name);
+          const stats = await fsPromises.stat(filePath);
+          return { name: entry.name, path: filePath, size: stats.size, modified: stats.mtimeMs };
+        }));
+      return files;
+    } catch (err) {
+      // No folder yet: nothing saved
+      if (err?.code !== 'ENOENT') console.error('Failed to list subtitle files:', err);
+      return [];
+    }
+  });
+
+  // Deletes a saved subtitle file: only a subtitle file, and only one in that folder
+  ipcMain.handle('delete-subtitle-file', async (event, filePath, dir) => {
+    if (typeof filePath !== 'string' || typeof dir !== 'string' || !filePath || !dir) return false;
+    const resolved = path.resolve(filePath);
+    if (path.dirname(resolved) !== path.resolve(dir) || !SUBTITLE_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
+      return false;
+    }
+    try {
+      await fsPromises.unlink(resolved);
+      return true;
+    } catch (err) {
+      if (err?.code === 'ENOENT') return true;
+      console.error('Failed to delete subtitle file:', err);
+      return false;
     }
   });
 

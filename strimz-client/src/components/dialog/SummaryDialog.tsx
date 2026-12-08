@@ -60,7 +60,7 @@ const SummaryDialog = ({ isOpen, summary, imdbCode }: SummaryDialogProps) => {
 
     return (
         <Dialog isOpen={isOpen} size='small' className='flex-col bg-stone-800 p-2'>
-            <CloseButton onClose={() => dispatch(closeModal('summary'))} className='md:block absolute p-1 text-sm' />
+            <CloseButton onClose={() => dispatch(closeModal('summary'))} className='md:flex absolute p-1 text-sm' />
             <PageTitle className='p-3'>Summary</PageTitle>
             <div className='p-2 w-[95%] text-start mx-auto text-white max-h-[60vh] overflow-y-auto mb-2'>
                 {isLoading ? (

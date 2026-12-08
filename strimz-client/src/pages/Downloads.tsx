@@ -13,7 +13,12 @@ import { TorrentErrorEvent, TorrentStatus, TorrentStatusEvent, describeStatus } 
 import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync } from '@/store/downloads/downloads.slice';
 import { getDownloadsCache, getSavedPosters, lookupSavedPoster, saveDownloadPoster, updateCachedPoster, CachedDownloadInfo } from '@/utils/downloadsCache';
 import { findPosterForRelease } from '@/utils/downloadPoster';
-import { removeHistoryForDownload } from '@/services/library';
+import { getLibrarySnapshot, removeHistoryForDownload } from '@/services/library';
+import { savedLanguagesByMovie } from '@/utils/savedSubtitles';
+import { getDefaultSubtitlesPath } from '@/services/subtitles';
+import { resolveCountryCode } from '@/utils/detectLanguage';
+import { subtitleLanguageName } from '@/utils/languages';
+import Flag from '@/components/Flag';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
 import { selectSettings } from '@/store/settings/settings.selectors';
 import { selectSocket } from '@/store/socket/socket.selectors';
@@ -137,6 +142,41 @@ const DownloadsPage = () => {
     const navigate = useNavigate();
     const dispatch = useAppDispatch();
     const settings = useAppSelector(selectSettings);
+
+    // The subtitles saved for each movie (by IMDb code): shown on its download, ready offline
+    const subtitlesFolder = settings.subtitlesFolderPath || getDefaultSubtitlesPath(settings.downloadsFolderPath);
+    const [savedSubtitles, setSavedSubtitles] = useState<Map<string, string[]>>(new Map());
+    useEffect(() => {
+        if (!subtitlesFolder) return;
+        let cancelled = false;
+        window.electronAPI.listSubtitleFiles(subtitlesFolder)
+            .then((files) => {
+                if (!cancelled) setSavedSubtitles(savedLanguagesByMovie(files));
+            })
+            .catch((error) => console.error('Failed to list saved subtitles:', error));
+        return () => {
+            cancelled = true;
+        };
+    }, [subtitlesFolder]);
+
+    /** A download's IMDb code: saved with it, or with the movie it was watched as */
+    const imdbCodeOf = (download: CombinedDownload): string | undefined => {
+        const cache = getDownloadsCache();
+        const byHash = download.hash ? cache[download.hash.toLowerCase()]?.imdbCode : undefined;
+        if (byHash) return byHash;
+        const folder = download.name;
+        const byFolder = folder
+            ? Object.values(cache).find((info) => info.imdbCode && cacheEntryMatchesFolder(info, folder))?.imdbCode
+            : undefined;
+        if (byFolder) return byFolder;
+        const hash = download.hash?.toLowerCase();
+        const folderLower = folder?.toLowerCase();
+        return getLibrarySnapshot().history.find((entry) => (
+            entry.movie?.imdb_code
+            && ((hash && entry.hash?.toLowerCase() === hash)
+                || (folderLower && (entry.fileName || '').toLowerCase().replace(/\\/g, '/').includes(`/${folderLower.replace(/\\/g, '/')}/`)))
+        ))?.movie?.imdb_code || undefined;
+    };
 
     useEffect(() => {
         const handleBackToTopButton = () => {
@@ -1099,6 +1139,8 @@ const DownloadsPage = () => {
         const showFileName = !!download.name && !collectionKey(download.name) && download.name !== displayTitle;
         const isFindingPeers = !isCompleted && !!pendingStatus;
         const isRetrying = !!(download.hash && retrying[download.hash]);
+        const imdbCode = savedSubtitles.size > 0 ? imdbCodeOf(download) : undefined;
+        const savedLangs = (imdbCode && savedSubtitles.get(imdbCode)) || [];
 
         return (
             <div
@@ -1141,6 +1183,26 @@ const DownloadsPage = () => {
                             </div>
                             {showFileName && (
                                 <p className='truncate text-xs italic text-stone-500' title={download.name}>{download.name}</p>
+                            )}
+                            {savedLangs.length > 0 && (
+                                <div className='mt-1 flex flex-wrap items-center gap-1.5' aria-label='Saved subtitles'>
+                                    {savedLangs.map((lang) => {
+                                        const label = `${subtitleLanguageName(lang)} subtitles saved`;
+                                        return (
+                                            <Flag
+                                                key={lang}
+                                                code={resolveCountryCode(lang)}
+                                                title={label}
+                                                fallback={(
+                                                    <span title={label} className='select-none rounded-[3px] border border-stone-600 px-1 py-px text-[10px] font-bold leading-none text-stone-300'>
+                                                        {lang.toUpperCase()}
+                                                    </span>
+                                                )}
+                                                className='w-4 aspect-auto rounded-[2px]'
+                                            />
+                                        );
+                                    })}
+                                </div>
                             )}
                         </div>
 

@@ -209,7 +209,7 @@ const ReportsPage = () => {
             <CloseButton
                 text='Cancel'
                 onClose={() => navigate(-1)}
-                className='relative md:block text-stone-300 w-full text-base py-1 top-0 border-none hover:bg-stone-600 right-0'
+                className='relative md:flex text-stone-300 w-full text-base py-1 top-0 border-none hover:bg-stone-600 right-0'
             >
                 Cancel
             </CloseButton>

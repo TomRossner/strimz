@@ -255,6 +255,22 @@ export const removeHistoryForDownload = ({ hash, titles = [] }: { hash?: string;
     persist();
 };
 
+/** Forgets a subtitle file that was deleted: what was watched with it resumes without subtitles */
+export const forgetSubtitleFile = (fileName: string) => {
+    const name = fileName.toLowerCase();
+    const baseName = (filePath: string) => filePath.split(/[/\\]/).pop()?.toLowerCase() || '';
+    let changed = false;
+    const history = snapshot.history.map((entry) => {
+        const subtitle = entry.subtitle;
+        if (!subtitle || (subtitle.fileName?.toLowerCase() !== name && baseName(subtitle.path || '') !== name)) return entry;
+        changed = true;
+        return { ...entry, subtitle: null };
+    });
+    if (!changed) return;
+    snapshot = { ...snapshot, history };
+    persist();
+};
+
 export const clearHistory = () => {
     snapshot = { ...snapshot, history: [] };
     persist();

@@ -15,6 +15,7 @@ import { selectPendingMagnet } from '@/store/movies/movies.selectors';
 import LoadingIcon from './LoadingIcon';
 import TorrentSteps from './TorrentSteps';
 import { IoWarningOutline } from 'react-icons/io5';
+import { MdContentPaste } from 'react-icons/md';
 import { MAGNET_REGEX } from '@/utils/constants';
 import {
     describeStatus,
@@ -114,6 +115,23 @@ const PlayFromMagnetModal = () => {
         setStatus(null);
     }
 
+    // The input has no right-click menu: this pastes the clipboard's text in its place
+    const handlePaste = async () => {
+        try {
+            // Through the main process; the web clipboard API if that fails (e.g. a main process
+            // started before the handler existed)
+            const raw = await window.electronAPI.readClipboardText().catch(() => navigator.clipboard.readText());
+            const text = raw.trim();
+            if (!text) return;
+            setMagnetLink(text);
+            setError(null);
+            setStatus(null);
+            inputRef.current?.focus();
+        } catch (err) {
+            console.error('Failed to read the clipboard', err);
+        }
+    }
+
     const fetchTorrentDetails = useCallback(async (link: string) => {
         if (!link) return;
 
@@ -199,11 +217,12 @@ const PlayFromMagnetModal = () => {
 
   return (
     <Dialog isOpen={isOpen} size='medium' title='Play from Magnet Link' className='flex-col px-2'>
-        <CloseButton onClose={handleClose} className='md:block absolute p-1 text-base' />
+        <CloseButton onClose={handleClose} className='md:flex absolute p-1 text-base' />
         <PageDescription className='self-start mb-1 text-stone-400'>A magnet link is a URL that lets you download files from peers using BitTorrent, based on a unique file hash.</PageDescription>
 
         <form onSubmit={handleSubmit} className='flex w-full items-center flex-col gap-3 py-3'>
             <label htmlFor="magnetLink" className='self-start text-white'>Enter magnet link:</label>
+            <div className='flex w-full items-stretch'>
             <input
                 type="text"
                 name="magnetLink"
@@ -211,11 +230,22 @@ const PlayFromMagnetModal = () => {
                 readOnly={isLoading}
                 disabled={isLoading}
                 ref={inputRef}
-                placeholder="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Example+File+Name&tr=udp://tracker.example.com:80/announce"
+                placeholder="Paste a magnet link (magnet:?xt=...)"
                 value={magnetLink}
                 onChange={handleChange}
-                className='bg-white rounded-sm px-2 py-0.5 text-black w-full outline-none placeholder:text-sm placeholder:italic disabled:text-slate-400'
+                className='bg-white rounded-l-sm px-2 py-0.5 text-black w-full outline-none placeholder:text-sm placeholder:italic disabled:text-slate-400'
             />
+            <Button
+                type='button'
+                title='Paste'
+                aria-label='Paste magnet link'
+                onClick={handlePaste}
+                disabled={isLoading}
+                className='bg-gray-50 hover:bg-blue-400 hover:text-white text-stone-800 p-1 text-xl rounded-l-none border-l border-stone-200 disabled:bg-gray-200'
+            >
+                <MdContentPaste />
+            </Button>
+            </div>
 
             {magnetLink && !MAGNET_REGEX.test(magnetLink) && (
                 <p className='flex items-center gap-2 text-yellow-300 px-2 italic rounded-sm w-full text-sm font-normal'>

@@ -19,6 +19,9 @@ declare global {
             openDirectoryDialog: () => Promise<string | null>;
             openSubtitlesDirectoryDialog: () => Promise<string | null>;
             openSubtitleFileDialog: () => Promise<string | null>;
+            readClipboardText: () => Promise<string>;
+            listSubtitleFiles: (dir: string) => Promise<{ name: string; path: string; size: number; modified: number }[]>;
+            deleteSubtitleFile: (filePath: string, dir: string) => Promise<boolean>;
             getDefaultDownloadsPath: () => Promise<string>;
             getAutoInstallSetting: () => Promise<boolean>;
             getClearOnExitSetting: () => Promise<boolean>;

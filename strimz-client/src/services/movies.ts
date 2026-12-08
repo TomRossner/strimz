@@ -130,6 +130,11 @@ export const getMoviesByIds = async (ids: SavedMovieLookup[]) => {
     return await axios.post(`${MOVIES_FETCH_URL}`, {ids});
 }
 
+/** Movies trending this week that can be streamed */
+export const getTrendingMovies = async () => {
+    return await axios.get<{ movies: Record<string, unknown>[] }>(`${MOVIES_FETCH_URL}/trending`);
+}
+
 export const getMoviesInTheatres = async () => {
     return await axios.get<{ movies: Record<string, unknown>[] }>(`${MOVIES_FETCH_URL}/in-theatres`);
 }

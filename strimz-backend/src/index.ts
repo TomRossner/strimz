@@ -28,6 +28,7 @@ import clientRouter from './routes/client.routes.js';
 import torrentsRouter from './routes/torrents.routes.js';
 import suggestionsRouter from './routes/suggestions.routes.js';
 import reportRouter from './routes/report.routes.js';
+import { warmHomeRails } from './controllers/movies.controller.js';
 
 const app = express();
 const PORT: number = parseInt(process.env.PORT as string) || 3003;
@@ -86,6 +87,8 @@ const init = async (): Promise<void> => {
             console.log(`Server running on port ${PORT}...`);
             // Ensure ping endpoint is ready
             console.log('Ping endpoint available at /api/ping');
+            // The Library's slow rows, ready before it opens
+            warmHomeRails();
         });
         ioServer.on('connection', (socket: Socket) => handleSocket(socket));
     } catch (error) {

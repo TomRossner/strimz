@@ -27,6 +27,7 @@ import { getDefaultSubtitlesPath } from '@/services/subtitles';
 import { selectHighlightInstall } from '@/store/updates/updates.selectors';
 import { setHighlightInstall } from '@/store/updates/updates.slice';
 import ConfirmDialog from '@/components/ConfirmDialog';
+import SavedSubtitles from '@/components/SavedSubtitles';
 
 const HIGHLIGHT_DURATION = 4000; // milliseconds
 
@@ -407,6 +408,11 @@ const SettingsPage = () => {
                     </div>
 
                     <div className='flex w-full gap-2 flex-col'>
+                        <SavedSubtitles folderPath={subtitlesFolderPath} />
+                        <OptionDescription>Delete subtitles that are wrong or out of sync: picking that language again downloads new ones.</OptionDescription>
+                    </div>
+
+                    <div className='flex w-full gap-2 flex-col'>
                         <div className='w-full flex gap-4 items-center justify-between'>
                             <span className='flex gap-2 items-center'>Clear downloads on exit</span>
 
@@ -548,20 +554,24 @@ const SettingsPage = () => {
 
                     {/* Always in view at the bottom of the screen while the form scrolls under it */}
                     <div className="sticky bottom-0 z-10 -mx-2 -mb-2 p-4 bg-stone-800 border-t border-stone-700 shadow-[0_-6px_12px_rgba(0,0,0,0.35)] flex gap-2 items-center justify-center flex-wrap md:flex-nowrap">
-                        {isDirty && (
-                            <span className='w-full md:w-auto shrink-0 text-sm text-amber-300 text-center md:text-start'>Unsaved changes</span>
-                        )}
+                        {/* Unsaved changes show on the Save button itself: blue, with a dot */}
                         <Button
                             type='submit'
                             disabled={!formValues.downloadsFolderPath}
-                            className='text-white w-full bg-slate-600 hover:bg-slate-500'
+                            title={isDirty ? 'You have unsaved changes' : ''}
+                            className={twMerge(
+                                'relative gap-2 text-white w-full bg-slate-600 hover:bg-slate-500',
+                                isDirty && 'bg-blue-600 hover:bg-blue-500'
+                            )}
                         >
+                            {isDirty && <span aria-hidden className='size-2 shrink-0 rounded-full bg-amber-300' />}
                             Save changes
+                            {isDirty && <span className='sr-only'> (unsaved changes)</span>}
                         </Button>
                         <CloseButton
                             text='Cancel'
                             onClose={handleCancel}
-                            className='relative md:block text-stone-300 w-full text-base py-1 top-0 border-none hover:bg-stone-600 right-0'
+                            className='relative md:flex text-stone-300 w-full text-base py-1 top-0 border-none hover:bg-stone-600 right-0'
                         >
                             Cancel
                         </CloseButton>

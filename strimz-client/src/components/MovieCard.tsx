@@ -37,6 +37,14 @@ type Props = {
 
 // A movie counts as new for this long after its newest torrent was uploaded
 const NEW_FOR_MS = 14 * 24 * 60 * 60 * 1000;
+// ...and only if it came out recently: this year or last year. An old film uploaded last week
+// ("Recently added" has them) is newly added, not new.
+const NEW_RELEASE_YEARS = 1;
+
+const isRecentRelease = (year: unknown) => {
+  const released = Number(year);
+  return Number.isFinite(released) && released >= new Date().getFullYear() - NEW_RELEASE_YEARS;
+};
 
 /** When the movie's newest torrent was uploaded (ms), or 0 if unknown */
 const newestUpload = (torrents: Torrent[]) => torrents.reduce((latest, t) => {
@@ -71,9 +79,9 @@ const MovieCard = ({ movie, setOpen }: Props) => {
   const bestTier = canStream ? qualityTiers((torrents as Torrent[]).map(t => t.quality))[0] : undefined;
   // In theatres and nothing to stream yet
   const isInTheatres = !!movie.in_theatres && !canStream;
-  // Just became available to stream
+  // A recent film that just became available to stream
   const uploadedAt = canStream ? newestUpload(torrents as Torrent[]) : 0;
-  const isNew = uploadedAt > 0 && Date.now() - uploadedAt < NEW_FOR_MS;
+  const isNew = uploadedAt > 0 && Date.now() - uploadedAt < NEW_FOR_MS && isRecentRelease(movie.year);
 
   return (
     <Button

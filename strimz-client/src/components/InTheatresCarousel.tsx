@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MdLocalMovies } from 'react-icons/md';
 import { Movie } from './MovieCard';
 import { getMoviesInTheatres } from '@/services/movies';
 import { useAppDispatch } from '../store/hooks';
@@ -75,6 +76,7 @@ const InTheatresCarousel = () => {
   return (
     <MovieCarousel
       title="In Theatres"
+      icon={<MdLocalMovies className='shrink-0 text-red-400' />}
       movies={movies}
       isLoading={isLoading}
       collapsible

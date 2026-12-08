@@ -150,6 +150,20 @@ export const cacheEntryMatchesFolder = (info: CachedDownloadInfo, folderPath: st
     return !slugYear || slugYear === year;
 };
 
+/** Forgets a subtitle file that was deleted, on the downloads that used it */
+export const forgetDownloadSubtitle = (fileName: string) => {
+    const name = fileName.toLowerCase();
+    const cache = getDownloadsCache();
+    let changed = false;
+    Object.values(cache).forEach((info) => {
+        if (info.subtitleFilePath?.split(/[/\\]/).pop()?.toLowerCase() !== name) return;
+        info.subtitleFilePath = null;
+        info.subtitleLang = null;
+        changed = true;
+    });
+    if (changed) localStorage.setItem(DOWNLOADS_CACHE_KEY, JSON.stringify(cache));
+};
+
 export const getDownloadInfo = (hash: string): CachedDownloadInfo | null => {
     const cache = getDownloadsCache();
     return cache[hash.toLowerCase()] || null;

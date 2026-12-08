@@ -35,6 +35,7 @@ import { getMoviesByIds } from '@/services/movies';
 import Cast from './Cast';
 import Button from '../Button';
 import { MdFileDownloadDone } from 'react-icons/md';
+import { RxCross2 } from 'react-icons/rx';
 import { byHealth } from '@/utils/torrentHealth';
 
 type MovieInfoPanelTab = 'general' | 'cast' | 'suggestions';
@@ -746,7 +747,9 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
             </button>
             <CloseButton
                 onClose={handleClose}
-                className="!relative !top-0 !right-1 ml-auto p-1.5 text-base border-0 shrink-0 md:!flex"
+                // A fixed square with a fixed-size cross in its middle: sized by padding, the cross sat a pixel off
+                icon={<RxCross2 className="block size-4 shrink-0" />}
+                className="!relative !top-0 !right-1 ml-auto self-center h-7 w-7 p-0 !flex items-center justify-center border-0 shrink-0"
                 title="Close"
             />
         </nav>

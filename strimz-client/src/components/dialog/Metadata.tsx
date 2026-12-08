@@ -267,7 +267,7 @@ const Metadata = ({movie}: MetadataProps) => {
             <Button
                 onClick={() => handleWatchList(id)}
                 className='min-w-0 flex-1 gap-1.5 bg-stone-950 border border-stone-800 hover:border-stone-500 hover:bg-stone-900 group py-1 px-2'
-                title={watchList?.has(slug) ? 'Remove from watch list' : 'Add to watch list'}
+                title={watchList?.has(slug) ? 'Remove from Watch later' : 'Add to Watch later'}
             >
                 <span className='group-hover:text-blue-400 flex min-w-0 items-center justify-center gap-1.5 transition-all duration-100'>
                     {watchList?.has(slug)
@@ -275,7 +275,7 @@ const Metadata = ({movie}: MetadataProps) => {
                         : <ImEye className='shrink-0 text-lg' />
                     }
                     <span className='truncate text-xs sm:text-sm font-light'>
-                        {watchList?.has(slug) ? 'In watch list' : 'Watch list'}
+                        {watchList?.has(slug) ? 'In Watch later' : 'Watch later'}
                     </span>
                 </span>
             </Button>

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BsArrowCounterclockwise, BsInfoCircle, BsPlayFill } from 'react-icons/bs';
+import { BsArrowCounterclockwise, BsInfoCircle, BsPlayCircleFill, BsPlayFill, BsStars } from 'react-icons/bs';
+import { MdHistory, MdNewReleases } from 'react-icons/md';
+import SubtitleBadge from './SubtitleBadge';
+import { FaFire } from 'react-icons/fa';
 import { BiChevronLeft, BiChevronRight } from 'react-icons/bi';
 import { HORIZONTAL_SCROLLER_CLASS, useHorizontalDragScroll } from './useHorizontalDragScroll';
 import { Movie } from './MovieCard';
@@ -9,7 +12,7 @@ import { selectQuery } from '@/store/movies/movies.selectors';
 import { openModal } from '@/store/modals/modals.slice';
 import { getLibrarySnapshot, isMostlyWatched, recordWatchProgress, subscribeLibrary, WatchHistoryItem } from '@/services/library';
 import { getMovieSuggestions } from '@/services/suggestions';
-import { getMoviesByIds } from '@/services/movies';
+import { getMoviesByIds, getTrendingMovies } from '@/services/movies';
 import axios from 'axios';
 import { API_URL } from '@/utils/constants';
 import { posterForWatch } from '@/utils/downloadsCache';
@@ -152,7 +155,7 @@ export const ContinueWatching = () => {
     return (
         <section className='relative z-0 mb-4 w-full min-w-0 overflow-hidden rounded-md bg-stone-950' aria-label='Continue watching'>
             <div className='relative py-3'>
-                <h2 className='px-2 mb-2 text-xl font-semibold text-white'>Continue watching</h2>
+                <h2 className='px-2 mb-2 flex items-center gap-2 text-xl font-semibold text-white'><BsPlayCircleFill className='shrink-0 text-blue-400' />Continue watching</h2>
                 {/* items-start: the row would otherwise stretch every card to the tallest one,
                     and a button centers its content vertically, shifting cards with short titles */}
                 <div className='relative'>
@@ -197,6 +200,8 @@ export const ContinueWatching = () => {
                                         <PosterPlaceholder className='aspect-auto h-full w-full rounded-none' />
                                     )}
                                     {quality && <QualityBadge quality={quality} className='absolute z-10 top-1.5 right-1.5' />}
+                                    {/* The subtitles resuming brings back */}
+                                    <SubtitleBadge subtitle={item.subtitle} />
                                     <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
                                         <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
                                             <BsPlayFill className='ml-0.5 text-3xl' />
@@ -277,7 +282,7 @@ export const LastWatched = () => {
     return (
         <section className='relative z-0 mb-4 w-full min-w-0 overflow-hidden rounded-md bg-stone-950' aria-label='Recently watched'>
             <div className='relative py-3'>
-                <h2 className='px-2 mb-2 text-xl font-semibold text-white'>Recently watched</h2>
+                <h2 className='px-2 mb-2 flex items-center gap-2 text-xl font-semibold text-white'><MdHistory className='shrink-0 text-violet-400' />Recently watched</h2>
                 <div className='relative'>
                 {canScrollLeft && (
                     <button
@@ -397,6 +402,7 @@ export const BecauseYouWatched = () => {
     return (
         <MovieCarousel
             title={`Because you watched ${becauseTitle}`}
+            icon={<BsStars className='shrink-0 text-amber-300' />}
             movies={because}
             onOpenMovie={() => dispatch(openModal('movie'))}
         />
@@ -406,34 +412,44 @@ export const BecauseYouWatched = () => {
 const HomeRails = () => {
     const dispatch = useAppDispatch();
     const [recent, setRecent] = useState<Movie[]>([]);
-    const [rated, setRated] = useState<Movie[]>([]);
-    const [isLoadingRails, setIsLoadingRails] = useState(true);
+    const [trending, setTrending] = useState<Movie[]>([]);
+    // Each row shows when it's ready: Trending can take a while the first time
+    const [isLoadingRecent, setIsLoadingRecent] = useState(true);
+    const [isLoadingTrending, setIsLoadingTrending] = useState(true);
 
     useEffect(() => {
-        Promise.all([
-            fetchRail('date_added').then(setRecent),
-            fetchRail('rating').then(setRated),
-        ]).catch((error) => console.error(error))
-            .finally(() => setIsLoadingRails(false));
+        fetchRail('date_added')
+            .then(setRecent)
+            .catch((error) => console.error(error))
+            .finally(() => setIsLoadingRecent(false));
+        // Not the all-time top rated (always the same classics): what people watch this week
+        getTrendingMovies()
+            .then(({ data }) => setTrending((data?.movies || []).map(toMovie)))
+            .catch((error) => console.error(error))
+            .finally(() => setIsLoadingTrending(false));
     }, []);
 
     return (
         <div className='w-full mb-6'>
             <MovieCarousel
                 title="Recently added"
+                icon={<MdNewReleases className='shrink-0 text-emerald-400' />}
                 movies={recent}
-                isLoading={isLoadingRails}
+                isLoading={isLoadingRecent}
                 collapsible
                 onOpenMovie={() => dispatch(openModal('movie'))}
             />
 
-            <MovieCarousel
-                title="Highest rated"
-                movies={rated}
-                isLoading={isLoadingRails}
-                collapsible
-                onOpenMovie={() => dispatch(openModal('movie'))}
-            />
+            {(isLoadingTrending || trending.length > 0) && (
+                <MovieCarousel
+                    title="Trending this week"
+                    icon={<FaFire className='shrink-0 text-orange-400' />}
+                    movies={trending}
+                    isLoading={isLoadingTrending}
+                    collapsible
+                    onOpenMovie={() => dispatch(openModal('movie'))}
+                />
+            )}
         </div>
     );
 };

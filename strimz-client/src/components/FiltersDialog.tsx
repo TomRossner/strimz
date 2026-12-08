@@ -233,7 +233,7 @@ const FiltersDialog = () => {
         title="Filters"
         className='bg-stone-900 w-full md:!w-[min(720px,calc(100vw-2rem))] max-h-[90vh] overflow-hidden'
     >
-        <CloseButton onClose={() => dispatch(closeModal('filters'))} className='md:block absolute p-1 z-10' />
+        <CloseButton onClose={() => dispatch(closeModal('filters'))} className='md:flex absolute p-1 z-10' />
         
         <form onSubmit={handleSubmit} className='flex flex-col w-full max-h-[calc(90vh-3.25rem)] text-white'>
             <PageDescription className='px-4 pb-2'>Choose what shows up in the library. Language uses the movie&apos;s original language.</PageDescription>

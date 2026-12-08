@@ -7,10 +7,13 @@ import { selectMovieModal } from '../store/modals/modals.selectors';
 import { twMerge } from 'tailwind-merge';
 import { GiHamburgerMenu } from 'react-icons/gi';
 import Logo from './Logo';
+import MagnetIcon from './MagnetIcon';
+import UpdateDot from './UpdateDot';
+import DownloadsCountBadge from './DownloadsCountBadge';
 import Button from './Button';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { MdOutlineBrowserUpdated } from 'react-icons/md';
-import { selectUpdateProgress, selectUpdateStatus } from '@/store/updates/updates.selectors';
+import { IoSettingsSharp } from 'react-icons/io5';
+import { selectUpdateStatus } from '@/store/updates/updates.selectors';
 import { setHighlightInstall } from '@/store/updates/updates.slice';
 
 interface NavProps {
@@ -26,10 +29,9 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
   const navigate = useNavigate();
 
   const updateStatus = useAppSelector(selectUpdateStatus);
-  const updateProgress = useAppSelector(selectUpdateProgress);
   const isUpdateReady = updateStatus === 'downloaded';
   const isSettingsPage = pathname.startsWith('/settings');
-  // The button leads to Settings, where the update is installed: not needed once there
+  // An update waits: the Settings button also points out "Install update" there (not needed once on Settings)
   const hasUpdate = (isUpdateReady || updateStatus === 'available') && !isSettingsPage;
 
   const handleUpdateClick = useCallback(() => {
@@ -55,14 +57,35 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
       link: '/favorites',
     },
     {
-      title: 'Watch list',
+      title: 'Watch later',
       link: '/watch-list',
     },
     {
       title: 'Downloads',
       link: '/downloads',
     },
+    {
+      title: 'History',
+      link: '/history',
+    },
   ]
+
+  // Settings is a button, not a link in the row: always in reach, and where the update dot shows
+  const settingsButton = (
+    <Button
+      title='Settings'
+      aria-label='Settings'
+      onClick={() => (hasUpdate ? handleUpdateClick() : navigate('/settings'))}
+      className={twMerge(
+        // 2px larger than the filter icon (the gear leaves more room around it), 1px less padding: the same size of button
+        'relative mr-2 overflow-visible bg-stone-800 md:hover:bg-stone-700 active:bg-stone-700 active:text-white px-[7px] py-[5px] text-md',
+        isSettingsPage && 'bg-stone-700 text-white'
+      )}
+    >
+      <IoSettingsSharp className='size-[18px]' />
+      <UpdateDot className='absolute -top-0.5 -right-0.5' />
+    </Button>
+  );
 
   const isPlayerPage = pathname.toLowerCase().startsWith('/stream/') || pathname.toLowerCase().startsWith('/watch-file');
 
@@ -91,8 +114,9 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
         ${className}
       `)}
     >
-      <Button onClick={() => dispatch(openModal('menu'))} className='text-xl text-stone-300 bg-stone-700 hover:bg-stone-600 py-2 absolute md:top-0 md:left-0.5 top-2 left-2 md:relative'>
+      <Button onClick={() => dispatch(openModal('menu'))} className='text-xl text-stone-300 bg-stone-700 hover:bg-stone-600 py-2 absolute md:top-0 md:left-0.5 top-2 left-2 md:relative overflow-visible'>
         <GiHamburgerMenu />
+        <UpdateDot className='absolute -top-0.5 -right-0.5' />
       </Button>
 
       <Logo />
@@ -106,9 +130,10 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
               <Link
                 key={i}
                 to={link}
-                className={twMerge(`whitespace-nowrap px-3 xl:px-4 py-1 hover:bg-stone-800 rounded-sm transition-colors duration-150 cursor-pointer text-stone-300 hover:text-stone-50 ${isActive && 'font-bold bg-stone-800 text-white'}`)}
+                className={twMerge(`inline-flex items-center gap-1.5 whitespace-nowrap px-3 xl:px-4 py-1 hover:bg-stone-800 rounded-sm transition-colors duration-150 cursor-pointer text-stone-300 hover:text-stone-50 ${isActive && 'font-bold bg-stone-800 text-white'}`)}
               >
                 {title}
+                {link === '/downloads' && <DownloadsCountBadge />}
               </Link>
             )
           })
@@ -117,70 +142,33 @@ const Nav = ({withSearchBar = true, className}: NavProps) => {
 
       <div className='grow' />
 
-      {hasUpdate && (
-        <Button
-          title={isUpdateReady ? 'A new version is ready. Click to install it from Settings.' : 'A new version is downloading.'}
-          onClick={handleUpdateClick}
-          className={twMerge(`
-            relative
-            shrink-0
-            overflow-visible
-            whitespace-nowrap
-            gap-2
-            text-sm
-            py-1.5
-            px-3
-            mr-1
-            md:mr-0
-            ml-auto
-            md:ml-0
-            ${isUpdateReady
-              ? 'bg-green-700 hover:bg-green-600 text-white'
-              : 'bg-stone-800 hover:bg-stone-700 text-blue-300'}
-          `)}
-        >
-          <MdOutlineBrowserUpdated className='shrink-0 text-lg' />
-          {isUpdateReady ? (
-            <span>Update ready</span>
-          ) : (
-            <>
-              {/* One line always: the words only where the nav has room, the tooltip says it otherwise */}
-              <span className='tabular-nums'>
-                <span className='hidden xl:inline'>Downloading update </span>
-                {updateProgress !== null ? `${Math.floor(updateProgress)}%` : <span className='xl:hidden'>...</span>}
-                {updateProgress === null && <span className='hidden xl:inline'>...</span>}
-              </span>
-              {updateProgress !== null && (
-                <span className='pointer-events-none absolute inset-x-1.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-stone-700'>
-                  <span className='block h-full bg-blue-400 transition-[width] duration-500' style={{ width: `${Math.min(100, updateProgress)}%` }} />
-                </span>
-              )}
-            </>
-          )}
-          {isUpdateReady && (
-            // Inset from the right edge: the ping grows to twice the dot's size, and past the
-            // edge of the page it would make the page scroll sideways on every pulse
-            <span className='pointer-events-none absolute -top-1 right-1 flex size-2.5'>
-              <span className='absolute inline-flex h-full w-full animate-ping rounded-full bg-green-300 opacity-75' />
-              <span className='relative inline-flex size-2.5 rounded-full bg-green-300' />
-            </span>
-          )}
-        </Button>
-      )}
 
       {withSearchBar && (
         <section id='searchSection' className='flex w-full md:w-fit items-center gap-2'>
           <Button
             title='Filters'
             onMouseDown={handleOpen}
-            className='md:hover:bg-stone-600 active:bg-stone-600 active:text-white py-1.5 text-md'
+            className='bg-stone-800 md:hover:bg-stone-700 active:bg-stone-700 active:text-white py-1.5 text-md'
           >
             <FaFilter/>
           </Button>
           
           <Search />
+
+          <Button
+            title='Play from magnet link'
+            onClick={() => dispatch(openModal('playFromMagnet'))}
+            className='bg-stone-800 md:hover:bg-stone-700 active:bg-stone-700 px-1 py-0.5 text-md'
+          >
+            <MagnetIcon width='1.5em' height='1.5em' />
+          </Button>
+
+          {settingsButton}
         </section>
       )}
+
+      {/* Pages without the search bar: on its own at the right */}
+      {!withSearchBar && settingsButton}
 
     </nav>
   )

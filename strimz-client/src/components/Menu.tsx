@@ -6,11 +6,14 @@ import { closeModal, openModal } from '../store/modals/modals.slice';
 import { selectMenu } from '../store/modals/modals.selectors';
 import { BsStarFill } from 'react-icons/bs';
 import MagnetIcon from './MagnetIcon';
+import UpdateDot from './UpdateDot';
+import DownloadsCountBadge from './DownloadsCountBadge';
 import { MdWatchLater } from 'react-icons/md';
 import { IoSettingsSharp } from 'react-icons/io5';
 import Logo from './Logo';
 import Footer from './Footer';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { twMerge } from 'tailwind-merge';
 import { GoHomeFill } from 'react-icons/go';
 import Button from './Button';
 import { BiSolidDownload } from 'react-icons/bi';
@@ -21,6 +24,7 @@ import { HiOutlineQueueList } from 'react-icons/hi2';
 const Menu = () => {
     const dispatch = useAppDispatch();
     const handleClose = () => dispatch(closeModal('menu'));
+    const { pathname } = useLocation();
     
     const menuItems = [
         // {
@@ -28,36 +32,36 @@ const Menu = () => {
         //     icon: <BsDownload />
         // },
         {
-            text: "Home",
-            icon: <GoHomeFill />
+            text: "Library",
+            icon: <GoHomeFill className='text-sky-400' />
         },
         {
             text: "Favorites",
-            icon: <BsStarFill />
+            icon: <BsStarFill className='text-yellow-400' />
         },
         {
-            text: "Watch list",
-            icon: <MdWatchLater />
+            text: "Watch later",
+            icon: <MdWatchLater className='text-blue-400' />
         },
         {
             text: "Downloads",
-            icon: <BiSolidDownload />
+            icon: <BiSolidDownload className='text-green-400' />
         },
         {
             text: "History",
-            icon: <MdHistory />
+            icon: <MdHistory className='text-violet-400' />
         },
         {
             text: "Lists",
-            icon: <HiOutlineQueueList />
+            icon: <HiOutlineQueueList className='text-teal-400' />
         },
         {
             text: "Settings",
-            icon: <IoSettingsSharp />
+            icon: <IoSettingsSharp className='text-stone-400' />
         },
         {
             text: "Report a bug",
-            icon: <MdBugReport />
+            icon: <MdBugReport className='text-red-400' />
         },
     ]
     
@@ -66,17 +70,17 @@ const Menu = () => {
     const features = [
         {
             text: "Play from magnet link",
-            icon: <MagnetIcon />,
+            icon: <MagnetIcon width='1.5em' height='1.5em' />,
         }
     ]
 
     const setLink = (text: string): string => {
         switch (text.toLowerCase()) {
-            case 'home':
+            case 'library':
                 return '';
             case 'report a bug':
                 return 'reports';
-            case 'watch list':
+            case 'watch later':
                 return 'watch-list';
             
                 default:
@@ -95,15 +99,33 @@ const Menu = () => {
             >
                 <div className='w-full relative flex gap-1 h-fit py-1 items-center justify-between mb-4'>
                     <Link to={"/"} onClick={() => dispatch(closeModal('menu'))}><Logo className='text-3xl' /></Link>
-                    <CloseButton onClose={handleClose} className='z-40 md:block w-fit text-xl p-1 relative mr-1' />
+                    <CloseButton onClose={handleClose} className='z-40 md:flex w-fit text-xl p-1 relative mr-1' />
                 </div>
 
-                {menuItems.map(item => (
-                    <Link to={setLink(item.text)} onClick={() => dispatch(closeModal('menu'))} key={item.text} className='w-full text-lg flex items-center gap-2 cursor-pointer hover:bg-stone-800 transition-all text-white px-2 py-1 text-start'>
+                {menuItems.map(item => {
+                    // The page you're on
+                    // Absolute: a relative link would resolve from the current page (/downloads/history)
+                    const to = `/${setLink(item.text)}`;
+                    const isCurrent = pathname === to;
+                    return (
+                    <Link
+                        to={to}
+                        onClick={() => dispatch(closeModal('menu'))}
+                        key={item.text}
+                        aria-current={isCurrent ? 'page' : undefined}
+                        className={twMerge(
+                            'w-full text-lg flex items-center gap-2 cursor-pointer hover:bg-stone-800 transition-all text-white px-2 py-1 text-start',
+                            isCurrent && 'bg-stone-800 font-semibold'
+                        )}
+                    >
                         {item?.icon}
                         {item?.text}
+                        {/* A new version: it is installed from Settings */}
+                        {item.text === 'Settings' && <UpdateDot className='relative ml-auto mr-1' />}
+                        {item.text === 'Downloads' && <DownloadsCountBadge className='ml-auto' />}
                     </Link>
-                ))}
+                    );
+                })}
 
                 <hr className='my-5 w-[90%] mx-auto' />
 

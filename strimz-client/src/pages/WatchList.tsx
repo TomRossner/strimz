@@ -21,7 +21,7 @@ const WatchListPage = () => {
       <Container id='watchListPage' className='grow'>
         <PageTitle>
           <BackButton cb={() => navigate(-1)} />
-          <span className='grow -mt-1'>Watch list</span>
+          <span className='grow -mt-1'>Watch later</span>
         </PageTitle>
 
         <PageDescription>Save movies you plan to watch later.</PageDescription>
@@ -58,7 +58,7 @@ const WatchListPage = () => {
               }
             </div>
           ) : (
-            <p className='text-xl font-semibold text-stone-700 text-center mt-10'>Your watch list is empty</p>
+            <p className='text-xl font-semibold text-stone-700 text-center mt-10'>Nothing to watch later yet</p>
           )
         }
       </Container>

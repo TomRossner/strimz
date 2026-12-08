@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { BiChevronDown, BiChevronLeft, BiChevronRight } from 'react-icons/bi';
 import MovieCard, { Movie } from './MovieCard';
 import { useAppSelector } from '../store/hooks';
@@ -10,13 +10,15 @@ const CARD_CLASS = 'shrink-0 w-[120px] sm:w-[140px] md:w-[160px]';
 
 interface MovieCarouselProps {
   title: string;
+  /** Shown before the title, in the section's colour */
+  icon?: ReactNode;
   movies: Movie[];
   isLoading?: boolean;
   collapsible?: boolean;
   onOpenMovie: (movie: Movie) => void;
 }
 
-const MovieCarousel = ({ title, movies, isLoading = false, collapsible = false, onOpenMovie }: MovieCarouselProps) => {
+const MovieCarousel = ({ title, icon, movies, isLoading = false, collapsible = false, onOpenMovie }: MovieCarouselProps) => {
   const currentQuery = useAppSelector(selectQuery);
   const [expanded, setExpanded] = useState(true);
   const isExpanded = !collapsible || expanded;
@@ -59,11 +61,11 @@ const MovieCarousel = ({ title, movies, isLoading = false, collapsible = false, 
             onClick={() => setExpanded((open) => !open)}
             className={`flex w-full cursor-pointer items-center justify-between px-2 text-left ${isExpanded ? 'mb-2' : ''}`}
           >
-            <h2 className="text-xl font-semibold text-white">{title}</h2>
+            <h2 className="flex items-center gap-2 text-xl font-semibold text-white">{icon}{title}</h2>
             <BiChevronDown className={`text-2xl text-white transition-transform ${expanded ? '' : '-rotate-90'}`} />
           </button>
         ) : (
-          <h2 className="px-2 mb-2 text-xl font-semibold text-white">{title}</h2>
+          <h2 className="px-2 mb-2 flex items-center gap-2 text-xl font-semibold text-white">{icon}{title}</h2>
         )}
 
         {isExpanded && isLoading ? (

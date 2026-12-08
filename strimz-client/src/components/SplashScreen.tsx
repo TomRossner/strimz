@@ -16,7 +16,7 @@ const SplashScreen = () => {
 
             <motion.div className='flex gap-2 items-center w-full justify-center'>
                 <LoadingIcon size={22} />
-                <p className='text-white font-light text-center'>Loading pure greatness...</p>
+                <p className='text-white font-light text-center'>Loading...</p>
             </motion.div>
         </motion.div>
     </AnimatePresence>
