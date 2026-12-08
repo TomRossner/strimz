@@ -317,12 +317,13 @@ export const LastWatched = () => {
                         const quality = watchedQuality(item);
                         const displayTitle = displayTitleOf(item);
                         const year = item.year || item.movie?.year || releaseTitle(item.title).year;
+                        const actionLabel = item.movie ? `Details of ${displayTitle}` : `Watch ${displayTitle} again`;
                         return (
                             <button
                                 key={item.key}
                                 type='button'
                                 onClick={() => open(item)}
-                                title={item.movie ? `Details of ${displayTitle}` : `Watch ${displayTitle} again`}
+                                aria-label={actionLabel}
                                 className='group flex w-[120px] shrink-0 cursor-pointer active:cursor-grabbing flex-col justify-start text-left sm:w-[140px] md:w-[160px]'
                             >
                                 <span className='relative block aspect-[2/3] overflow-hidden rounded-sm bg-stone-800'>
@@ -334,11 +335,14 @@ export const LastWatched = () => {
                                     {quality && <QualityBadge quality={quality} className='absolute z-10 top-1.5 right-1.5' />}
                                     <YearBadge year={year} className='absolute z-10 bottom-1.5 left-1.5 px-1 text-[10px]' />
                                     <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
-                                        <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
-                                            {item.movie
-                                                ? <BsInfoCircle className='text-2xl' />
-                                                : <BsArrowCounterclockwise className='text-2xl' />}
-                                        </span>
+                                        {/* The tooltip is on the icon, as in Continue watching */}
+                                        <WithTooltip label={actionLabel}>
+                                            <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
+                                                {item.movie
+                                                    ? <BsInfoCircle className='text-2xl' />
+                                                    : <BsArrowCounterclockwise className='text-2xl' />}
+                                            </span>
+                                        </WithTooltip>
                                     </span>
                                 </span>
                                 {/* Always two lines tall, so the line below lines up on every card */}
