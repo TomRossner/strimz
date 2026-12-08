@@ -2,7 +2,9 @@ import React, { useEffect } from 'react';
 import { RxCross2 } from 'react-icons/rx';
 import { closePopcornGame, dismissPopcornNotice, usePopcornGame } from '@/utils/popcornGame';
 import Button from '../Button';
+import { IoVolumeHighOutline, IoVolumeMuteOutline } from 'react-icons/io5';
 import PopcornCatch from './PopcornCatch';
+import { sounds, togglePopcornMuted, usePopcornMuted } from './popcornSounds';
 
 /**
  * Popcorn Catch over the whole app, opened from "Play while you wait". It stays open from the
@@ -10,6 +12,14 @@ import PopcornCatch from './PopcornCatch';
  */
 const PopcornGameOverlay = () => {
     const { open, notice } = usePopcornGame();
+    const isMuted = usePopcornMuted();
+
+    // The wait is over: heard as well, in case the game has all the attention
+    useEffect(() => {
+        if (!open || !notice) return;
+        if (notice.kind === 'ready') sounds.ready();
+        else sounds.failed();
+    }, [open, notice]);
 
     // Escape closes it, before the page under it gets the key (the player would leave fullscreen)
     useEffect(() => {
@@ -36,14 +46,27 @@ const PopcornGameOverlay = () => {
             <div className='relative w-[min(92vw,calc((100vh-6rem)*640/420),900px)]'>
                 <div className='mb-2 flex items-center justify-between text-sm text-stone-400'>
                     <span>Esc to close · your game is kept until you come back</span>
-                    <Button
-                        onClick={closePopcornGame}
-                        title='Close the game'
-                        aria-label='Close the game'
-                        className='h-8 w-8 bg-stone-800 p-0 text-lg text-stone-200 hover:bg-stone-700'
-                    >
-                        <RxCross2 />
-                    </Button>
+                    <div className='flex items-center gap-2'>
+                        <Button
+                            onClick={togglePopcornMuted}
+                            // Not focused by a click: Space stays the game's
+                            onMouseDown={(event) => event.preventDefault()}
+                            title={isMuted ? 'Turn the sound on (M)' : 'Mute (M)'}
+                            aria-label={isMuted ? 'Turn the sound on' : 'Mute'}
+                            aria-pressed={isMuted}
+                            className='h-8 w-8 bg-stone-800 p-0 text-lg text-stone-200 hover:bg-stone-700'
+                        >
+                            {isMuted ? <IoVolumeMuteOutline /> : <IoVolumeHighOutline />}
+                        </Button>
+                        <Button
+                            onClick={closePopcornGame}
+                            title='Close the game'
+                            aria-label='Close the game'
+                            className='h-8 w-8 bg-stone-800 p-0 text-lg text-stone-200 hover:bg-stone-700'
+                        >
+                            <RxCross2 />
+                        </Button>
+                    </div>
                 </div>
 
                 <div className='relative'>

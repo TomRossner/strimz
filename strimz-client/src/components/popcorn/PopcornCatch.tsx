@@ -4,6 +4,7 @@ import '@fontsource/lilita-one/400.css';
 import '@fontsource/fredoka/400.css';
 import '@fontsource/fredoka/500.css';
 import '@fontsource/fredoka/600.css';
+import { sounds, suspendPopcornAudio, togglePopcornMuted } from './popcornSounds';
 
 /**
  * Popcorn Catch: kernels pop out of the machine and fall; move the bucket to catch them.
@@ -148,6 +149,7 @@ const spawn = (game: Game) => {
         seed: Math.random(),
     });
     game.popKick = 1;
+    sounds.pop();
 };
 
 const gravityOf = (game: Game, kind: Kind) => {
@@ -170,7 +172,9 @@ const float = (game: Game, x: number, y: number, text: string, color: string, si
 /** A catch that reached the next multiplier says so, above the bucket */
 const comboUp = (game: Game, before: number) => {
     const after = multiplierOf(game.combo);
-    if (after > before) float(game, insideScreen(game.bucketX, 80), BUCKET_Y - 46, `x${after} Combo!`, '#fbbf24', 24);
+    if (after <= before) return;
+    float(game, insideScreen(game.bucketX, 80), BUCKET_Y - 46, `x${after} Combo!`, '#fbbf24', 24);
+    sounds.comboUp(after);
 };
 
 const endGame = (game: Game) => {
@@ -180,6 +184,7 @@ const endGame = (game: Game) => {
         game.isNewBest = true;
         localStorage.setItem(BEST_KEY, String(game.score));
     }
+    sounds.gameOver(game.isNewBest);
 };
 
 const catchPiece = (game: Game, piece: Piece) => {
@@ -192,6 +197,7 @@ const catchPiece = (game: Game, piece: Piece) => {
             const points = multiplierOf(game.combo);
             game.score += points;
             burst(game, piece.x, top, '#fff3d6', 5);
+            sounds.catch(game.combo);
             if (points > 1) float(game, piece.x, top - 10, `+${points}`, '#fde68a');
             comboUp(game, before);
             break;
@@ -202,6 +208,7 @@ const catchPiece = (game: Game, piece: Piece) => {
             const points = 5 * multiplierOf(game.combo);
             game.score += points;
             burst(game, piece.x, top, '#fbbf24', 12);
+            sounds.golden();
             float(game, piece.x, top - 10, `+${points}`, '#fbbf24');
             comboUp(game, before);
             break;
@@ -211,6 +218,7 @@ const catchPiece = (game: Game, piece: Piece) => {
             game.combo = 0;
             game.shake = 0.3;
             burst(game, piece.x, top, '#57534e', 10);
+            sounds.burnt();
             float(game, piece.x, top - 10, 'Burnt!', '#f87171');
             if (game.lives <= 0) endGame(game);
             break;
@@ -219,6 +227,7 @@ const catchPiece = (game: Game, piece: Piece) => {
             const lost = game.combo;
             game.combo = 0;
             burst(game, piece.x, top, '#f59e0b', 6);
+            sounds.kernel(lost > 0, BREAK_HOLD_SECONDS);
             game.breaks.push({
                 x: insideScreen(game.bucketX, 60),
                 y: BUCKET_Y - 74,
@@ -755,7 +764,7 @@ const draw = (ctx: CanvasRenderingContext2D, game: Game) => {
             { text: 'Popcorn Catch', size: 44, color: '#fde68a', display: true },
             { text: 'Catch the popcorn. Golden pieces are worth 5.', size: 15, color: '#e7e5e4' },
             { text: 'Burnt pieces cost a life, unpopped kernels break your combo.', size: 15, color: '#e7e5e4' },
-            { text: 'Arrow keys or the mouse to move · P to pause', size: 13, color: '#a8a29e' },
+            { text: 'Arrow keys or the mouse to move · P to pause · M for sound', size: 13, color: '#a8a29e' },
             { text: 'Press Space or click to start', size: 17, color: '#fafaf9', weight: 'bold' },
         ]);
     } else if (game.phase === 'paused') {
@@ -792,6 +801,7 @@ const PopcornCatch = ({ paused = false }: PopcornCatchProps) => {
         game.pointerX = null;
         if (game.phase === 'playing') game.phase = 'paused';
         savedGame = game.phase === 'over' ? null : game;
+        suspendPopcornAudio();
     }, []);
 
     const pausedRef = useRef(paused);
@@ -807,9 +817,11 @@ const PopcornCatch = ({ paused = false }: PopcornCatchProps) => {
         const game = gameRef.current;
         if (game.phase === 'intro' || game.phase === 'paused') {
             game.phase = 'playing';
+            sounds.start();
         } else if (game.phase === 'over') {
             gameRef.current = newGame(game.best, 'playing');
             gameRef.current.bucketX = game.bucketX;
+            sounds.start();
         }
     };
 
@@ -875,6 +887,10 @@ const PopcornCatch = ({ paused = false }: PopcornCatchProps) => {
                         if (game.phase === 'playing') game.phase = 'paused';
                         else if (game.phase === 'paused') advanceRef.current();
                     }
+                    break;
+                case 'm':
+                case 'M':
+                    if (down && !event.repeat) togglePopcornMuted();
                     break;
                 case 'ArrowUp':
                 case 'ArrowDown':
