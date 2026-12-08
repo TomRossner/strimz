@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { formatBytes } from '@/utils/bytes';
 import throttle from 'lodash.throttle';
 import { AnimatePresence, motion } from 'framer-motion';
 import TitleWrapper from './TitleWrapper';
@@ -39,6 +40,16 @@ import { RxCross2 } from 'react-icons/rx';
 import { byHealth } from '@/utils/torrentHealth';
 
 type MovieInfoPanelTab = 'general' | 'cast' | 'suggestions';
+
+/**
+ * The size of the release being downloaded, not of the quality selected: switching qualities must
+ * not change it. From the download itself, else its torrent in the movie's list, else the selection.
+ */
+const downloadTotalSize = (download: DownloadProgressData, torrents: object[] | undefined, selected?: Torrent | null) => {
+    if (download.length && download.length > 0) return formatBytes(download.length);
+    const own = torrentList(torrents).find((torrent) => torrent.hash?.toLowerCase() === download.hash?.toLowerCase());
+    return own?.size ?? selected?.size;
+};
 
 const torrentList = (torrents: object[] | undefined): Torrent[] =>
     (Array.isArray(torrents) ? torrents : []).filter((torrent): torrent is Torrent => Boolean(torrent && (torrent as Torrent).hash));
@@ -864,7 +875,7 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
                                     status={startStatus ? 'Looking for peers' : undefined}
                                     note={cancelError ?? (startStatus ? describeStatus(startStatus, 'stream') : undefined)}
                                     downloaded={downloadProgress.downloaded}
-                                    totalSize={selectedTorrent?.size}
+                                    totalSize={downloadTotalSize(downloadProgress, movie.torrents, selectedTorrent)}
                                     speed={downloadProgress.speed}
                                     peers={startStatus ? startStatus.peers ?? 0 : downloadProgress.peers}
                                     timeRemaining={downloadProgress.timeRemaining}
