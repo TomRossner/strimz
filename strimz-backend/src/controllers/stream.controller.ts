@@ -70,6 +70,14 @@ const applyClientLimits = () => {
     if (maxConnections > 0) webtorrent.maxConns = maxConnections;
 };
 
+/**
+ * Sends a torrent's state to the app now. Progress goes out as data arrives, and a paused or
+ * queued torrent gets none: without this the app would never hear that it paused.
+ */
+const emitTorrentState = (torrent: WebTorrent.Torrent) => {
+    (torrent as WebTorrent.Torrent & { __emitProgress?: () => void }).__emitProgress?.();
+};
+
 const pauseOtherTorrents = (currentHash: string) => {
     activeTorrents.forEach((torrent) => {
         const marked = torrent as WebTorrent.Torrent & { __addedAt?: number };
@@ -118,15 +126,19 @@ const pauseOtherTorrents = (currentHash: string) => {
 
         const marked = torrent as WebTorrent.Torrent & { __queued?: boolean };
         if (keep.has(hash)) {
+            const wasQueued = marked.__queued;
             stoppedTorrents.delete(hash);
             marked.__queued = false;
             if (torrent.paused) torrent.resume();
+            if (wasQueued) emitTorrentState(torrent);
             return;
         }
 
+        const wasQueued = marked.__queued;
         marked.__queued = true;
         stoppedTorrents.add(hash);
         if (!torrent.paused) torrent.pause();
+        if (!wasQueued) emitTorrentState(torrent);
     });
 };
 
@@ -151,6 +163,7 @@ const resumeQueuedTorrents = () => {
         stoppedTorrents.delete(hash);
         (torrent as WebTorrent.Torrent & { __queued?: boolean }).__queued = false;
         torrent.resume();
+        emitTorrentState(torrent);
         room -= 1;
     }
 };
@@ -646,6 +659,7 @@ const attachProgressEvents = (
             url: createStreamUrl(slug, hash, sid, dir),
         });
     };
+    (torrent as WebTorrent.Torrent & { __emitProgress?: () => void }).__emitProgress = emitProgress;
 
     torrent.on("download", () => {
         // If torrent is in stoppedTorrents, ensure it stays paused
@@ -865,6 +879,7 @@ export const pauseTorrent = async (req: Request, res: Response) => {
             torrent.pause();
         }
 
+        emitTorrentState(torrent);
         return res.status(200).json({ message: "Torrent paused" });
     } catch (error) {
         console.error("Error pausing torrent:", error);

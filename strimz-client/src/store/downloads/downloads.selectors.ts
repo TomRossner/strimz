@@ -13,7 +13,8 @@ export const selectDownloadedFilesError = (state: RootState) => state.downloads.
 export const selectActiveDownloadsCount = (state: RootState) => {
     const hashes = new Set<string>();
     state.downloads.downloads.forEach((download) => {
-        if (!download.done && (download.progress ?? 0) < 1 && !download.paused) hashes.add(download.hash.toLowerCase());
+        // A queued download is reported paused too, but it starts by itself: it counts
+        if (!download.done && (download.progress ?? 0) < 1 && (!download.paused || download.queued)) hashes.add(download.hash.toLowerCase());
     });
     state.downloads.pendingDownloads.forEach((pending) => hashes.add(pending.hash.toLowerCase()));
     return hashes.size;

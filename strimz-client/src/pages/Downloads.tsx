@@ -10,7 +10,7 @@ import { addNewTorrent, deleteDownload, pauseDownload, playTorrent, restoreTorre
 import { updateDownloadCompletion, removeDownloadInfo, updateDownloadProgress, validateDownloadsCache, rememberDownloadFolder, cacheEntryMatchesFolder } from '@/utils/downloadsCache';
 import { selectCompleted, selectDownloads, selectDownloadedFiles, selectPendingDownloads, selectHasLoadedDownloads } from '@/store/downloads/downloads.selectors';
 import { TorrentErrorEvent, TorrentStatus, TorrentStatusEvent, describeStatus } from '@/utils/torrentStatus';
-import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync } from '@/store/downloads/downloads.slice';
+import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync, updateDownloadStatus } from '@/store/downloads/downloads.slice';
 import { getDownloadsCache, getSavedPosters, lookupSavedPoster, saveDownloadPoster, updateCachedPoster, CachedDownloadInfo } from '@/utils/downloadsCache';
 import { findPosterForRelease } from '@/utils/downloadPoster';
 import { getLibrarySnapshot, removeHistoryForDownload } from '@/services/library';
@@ -786,6 +786,8 @@ const DownloadsPage = () => {
                 d.hash === hash ? { ...d, paused: true } : d
             )
         );
+        // The badge counts from the store: it changes now, not at the next update
+        dispatch(updateDownloadStatus({ hash, paused: true, queued: false }));
         await pauseDownload(hash);
     }
 
@@ -795,6 +797,7 @@ const DownloadsPage = () => {
                 d.hash === hash ? { ...d, paused: false } : d
             )
         );
+        dispatch(updateDownloadStatus({ hash, paused: false }));
         await resumeDownload(hash);
     }
 

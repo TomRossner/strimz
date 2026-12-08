@@ -90,6 +90,12 @@ const downloadsSlice = createSlice({
         state.pendingDownloads = state.pendingDownloads.filter(d => d.hash.toLowerCase() !== hash);
         state.completed = state.completed.filter(c => c !== hash);
     },
+    /** A download's state as it changes (paused, queued, done), so what reads the store (the Downloads badge) follows */
+    updateDownloadStatus: (state, action: PayloadAction<{ hash: string } & Partial<Pick<Download, 'paused' | 'queued' | 'done' | 'progress'>>>) => {
+        const { hash, ...status } = action.payload;
+        const download = state.downloads.find((d) => d.hash.toLowerCase() === hash.toLowerCase());
+        if (download) Object.assign(download, status);
+    },
     removeDownloadedFile: (state, action: PayloadAction<string>) => {
         const filePath = action.payload;
         state.downloadedFiles = state.downloadedFiles.filter(f => f.path !== filePath && !f.path.includes(filePath));
@@ -130,5 +136,5 @@ const downloadsSlice = createSlice({
   },
 });
 
-export const { setDownloads, setCompleted, removeDownload, removeDownloadedFile } = downloadsSlice.actions;
+export const { setDownloads, setCompleted, removeDownload, removeDownloadedFile, updateDownloadStatus } = downloadsSlice.actions;
 export default downloadsSlice.reducer;

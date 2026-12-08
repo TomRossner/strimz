@@ -20,7 +20,7 @@ import VpnReminderDialog from './components/VpnReminderDialog';
 import { selectIsVpnActive } from './store/vpn/vpn.selectors';
 import { fetchUserSettings, Settings } from './store/settings/settings.slice';
 import DownloadsPage from './pages/Downloads';
-import { fetchAllDownloadsAsync, fetchDownloadedFilesAsync, setCompleted } from './store/downloads/downloads.slice';
+import { fetchAllDownloadsAsync, fetchDownloadedFilesAsync, setCompleted, updateDownloadStatus } from './store/downloads/downloads.slice';
 import { createNewStreamClient } from './utils/createStreamClient';
 import { selectSettings } from './store/settings/settings.selectors';
 import { validateDownloadsCache, updateDownloadCompletion } from './utils/downloadsCache';
@@ -144,6 +144,9 @@ const MoviesPage = () => {
   ];
 
   const downloads = useAppSelector(selectDownloads);
+  // Read by the socket listener below without subscribing it again at each change
+  const downloadsRef = useRef(downloads);
+  downloadsRef.current = downloads;
   const downloadedFiles = useAppSelector(selectDownloadedFiles);
   const completed = useAppSelector(selectCompleted);
   const socket = useAppSelector(selectSocket);
@@ -156,6 +159,13 @@ const MoviesPage = () => {
     if (!socket?.id) return;
 
     const handleDownloadCompletion = (data: DownloadProgressData) => {
+      // Paused, queued or resumed: the store follows wherever the user is, for the Downloads badge.
+      // Only on a change: progress comes many times a second.
+      const known = downloadsRef.current.find((d) => d.hash.toLowerCase() === data.hash.toLowerCase());
+      if (known && (Boolean(known.paused) !== Boolean(data.paused) || Boolean(known.queued) !== Boolean(data.queued) || (data.done && !known.done))) {
+        dispatch(updateDownloadStatus({ hash: data.hash, paused: Boolean(data.paused), queued: Boolean(data.queued), done: Boolean(data.done || known.done) }));
+      }
+
       const isCompleted = data.done || (data.progress !== undefined && data.progress >= 1.0);
       const hashLower = data.hash.toLowerCase();
 
@@ -233,13 +243,16 @@ const MoviesPage = () => {
     settings.maxConnections,
   ]);
 
+  // At startup only, once the settings have loaded: turning the setting on later (and saving) must
+  // not jump to the last title there and then; it takes effect the next time Strimz starts
   useEffect(() => {
-    if (!settings.reopenLastTitle || reopenedSession.current || isLoading) return;
+    if (isLoading || reopenedSession.current) return;
+    reopenedSession.current = true;
+    if (!settings.reopenLastTitle) return;
 
     window.electronAPI.getSettings().then((stored) => {
       const lastSession = (stored as Settings & { lastSession?: { pathname?: string; search?: string } }).lastSession;
       if (!lastSession?.pathname || lastSession.pathname === '/' || lastSession.pathname === pathname) return;
-      reopenedSession.current = true;
       navigate(`${lastSession.pathname}${lastSession.search || ''}`);
     }).catch((error) => console.error(error));
   }, [settings.reopenLastTitle, isLoading, navigate, pathname]);
