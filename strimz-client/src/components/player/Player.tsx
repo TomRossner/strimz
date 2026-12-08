@@ -141,7 +141,10 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
 
     const videoRef = useRef<HTMLVideoElement | null>(null);
     
-    const [controlsVisible, setControlsVisible] = useState<boolean>(false);
+    const [isControlsShown, setControlsVisible] = useState<boolean>(false);
+    // Hidden under Popcorn Catch: the top bar sits above everything (z 9999) and would take the
+    // clicks meant for the game's own buttons
+    const controlsVisible = isControlsShown && !isGameOverMovie;
     const [currentTime, setCurrentTime] = useState<number>(0);
     const [duration, setDuration] = useState<number>(0);
     const [playbackWidth, setPlaybackWidth] = useState<number>(0);
