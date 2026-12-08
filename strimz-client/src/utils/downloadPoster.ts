@@ -70,7 +70,15 @@ const historyPoster = (title: string) => {
     return match?.poster || '';
 };
 
-export const matchRelease = async (releaseName: string): Promise<{ title: string; year?: number; poster: string } | null> => {
+/** A 404: the server answered that it doesn't know the movie (unlike the server not answering) */
+const isNotFound = (error: unknown) => axios.isAxiosError(error) && error.response?.status === 404;
+
+type LookupOptions = {
+    /** The server couldn't be asked (not up yet, offline...): throw instead of saying "none" */
+    strict?: boolean;
+};
+
+export const matchRelease = async (releaseName: string, { strict = false }: LookupOptions = {}): Promise<{ title: string; year?: number; poster: string } | null> => {
     const { title, year } = releaseTitle(releaseName);
     if (!title || title.length < 2) return null;
 
@@ -101,18 +109,20 @@ export const matchRelease = async (releaseName: string): Promise<{ title: string
             poster: coverFromMovie(match),
         };
     } catch (error) {
+        if (strict && !isNotFound(error)) throw error;
         console.error(error);
         return null;
     }
 };
 
 /** A poster from TMDB (through the server), by IMDb code or by title and year. '' if none. */
-const tmdbPoster = async (params: { imdb?: string; title?: string; year?: number }) => {
+const tmdbPoster = async (params: { imdb?: string; title?: string; year?: number }, { strict = false }: LookupOptions = {}) => {
     try {
         const { data } = await axios.get<{ poster?: string }>(`${API_URL}/movies/poster`, { params });
         return data?.poster || '';
-    } catch {
+    } catch (error) {
         // 404: TMDB doesn't know it. Anything else: try again another time.
+        if (strict && !isNotFound(error)) throw error;
         return '';
     }
 };
@@ -122,9 +132,10 @@ const isImdbCode = (value?: string | null): value is string => !!value && /^tt\d
 /**
  * Finds a poster for a download or a watched movie that has none. In order: one already shown
  * in the history, TMDB by IMDb code (exact), the YTS catalogue by title and year, then TMDB by
- * title and year (it also knows films YTS doesn't have).
+ * title and year (it also knows films YTS doesn't have). With `strict`, a server that couldn't
+ * be asked throws, so the caller can try again later rather than take it as "no poster".
  */
-export const findPosterForRelease = async (releaseName: string, imdbCode?: string | null): Promise<string> => {
+export const findPosterForRelease = async (releaseName: string, imdbCode?: string | null, options: LookupOptions = {}): Promise<string> => {
     const { title, year } = releaseTitle(releaseName);
     if (!isImdbCode(imdbCode) && (!title || title.length < 2)) return '';
 
@@ -132,13 +143,13 @@ export const findPosterForRelease = async (releaseName: string, imdbCode?: strin
     if (fromHistory) return fromHistory;
 
     if (isImdbCode(imdbCode)) {
-        const byCode = await tmdbPoster({ imdb: imdbCode });
+        const byCode = await tmdbPoster({ imdb: imdbCode }, options);
         if (byCode) return byCode;
     }
     if (!title || title.length < 2) return '';
 
-    const match = await matchRelease(releaseName);
+    const match = await matchRelease(releaseName, options);
     if (match?.poster) return match.poster;
 
-    return tmdbPoster({ title, year });
+    return tmdbPoster({ title, year }, options);
 };

@@ -7,7 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react';
  */
 
 /** Where the game was opened from: the player pauses the movie only for its own waits */
-export type PopcornOrigin = 'player' | 'downloads';
+export type PopcornOrigin = 'player' | 'downloads' | 'menu';
 
 export type PopcornNotice = { kind: 'ready' | 'failed'; message: string };
 

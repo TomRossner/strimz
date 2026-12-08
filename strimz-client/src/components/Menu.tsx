@@ -19,6 +19,7 @@ import Button from './Button';
 import { BiSolidDownload } from 'react-icons/bi';
 import { MdBugReport, MdHistory } from 'react-icons/md';
 import { HiOutlineQueueList } from 'react-icons/hi2';
+import { openPopcornGame } from '@/utils/popcornGame';
 
 
 const Menu = () => {
@@ -71,7 +72,16 @@ const Menu = () => {
         {
             text: "Play from magnet link",
             icon: <MagnetIcon width='1.5em' height='1.5em' />,
-        }
+            onClick: () => dispatch(openModal('playFromMagnet')),
+            className: 'text-blue-500 hover:text-blue-400',
+        },
+        {
+            text: "Play Popcorn Catch",
+            // The same 🍿 as the "Play while you wait" button
+            icon: <span aria-hidden className='flex size-[1.5em] shrink-0 items-center justify-center text-[1.2em] leading-none'>🍿</span>,
+            onClick: () => openPopcornGame('menu'),
+            className: 'text-amber-400 hover:text-amber-300',
+        },
     ]
 
     const setLink = (text: string): string => {
@@ -133,10 +143,10 @@ const Menu = () => {
                     <Button
                         key={f.text}
                         onClick={() => {
-                            dispatch(openModal('playFromMagnet'))
+                            f.onClick();
                             handleClose();
                         }}
-                        className='bg-transparent gap-2 w-full justify-start text-blue-500 hover:text-blue-400'
+                        className={twMerge('bg-transparent gap-2 w-full justify-start', f.className)}
                     >
                         {f.icon}
                         {f.text}

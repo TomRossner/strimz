@@ -320,7 +320,7 @@ const update = (game: Game, dt: number) => {
 
 // --- Drawing ---
 
-const drawPopcorn = (ctx: CanvasRenderingContext2D, piece: Piece, time: number) => {
+const drawPopcorn = (ctx: CanvasRenderingContext2D, piece: Piece, time: number, { smoke = true } = {}) => {
     const { x, y, r, rot, kind, seed } = piece;
     ctx.save();
     ctx.translate(x, y);
@@ -379,7 +379,7 @@ const drawPopcorn = (ctx: CanvasRenderingContext2D, piece: Piece, time: number) 
     ctx.restore();
 
     // Burnt pieces smoke
-    if (kind === 'burnt') {
+    if (kind === 'burnt' && smoke) {
         ctx.save();
         ctx.strokeStyle = 'rgba(168, 162, 158, 0.45)';
         ctx.lineWidth = 2;
@@ -547,10 +547,20 @@ const drawBucket = (ctx: CanvasRenderingContext2D, game: Game) => {
         [-24, -9, 8], [-11, -12 - heap * 0.6, 9], [3, -13 - heap, 9], [16, -10 - heap * 0.6, 8],
         [-4, -19 - heap, 7], [9, -18 - heap, 6],
     ];
-    // The same pieces as the ones falling, each turned its own way
+    // The same pieces as the ones falling, each turned its own way. Kept inside the opening: the
+    // heap goes no lower than the rim's near edge, nor wider than the rim, so it sits in the tub
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x - half - 2, top - 60);
+    ctx.lineTo(x + half + 2, top - 60);
+    ctx.lineTo(x + half + 2, top);
+    ctx.ellipse(x, top, half + 2, rimRy, 0, 0, Math.PI);
+    ctx.closePath();
+    ctx.clip();
     puffs.forEach(([dx, dy, r], i) => {
         drawPopcorn(ctx, { kind: 'popcorn', x: x + dx, y: top + dy, r: r * 1.1, rot: i * 1.3, vr: 0, vx: 0, vy: 0, seed: (i * 0.37 + 0.11) % 1 }, 0);
     });
+    ctx.restore();
 
     // The rim's near side, in front of the popcorn
     ctx.strokeStyle = '#dc2626';
@@ -695,20 +705,169 @@ const drawHeart = (ctx: CanvasRenderingContext2D, x: number, y: number, size: nu
     ctx.restore();
 };
 
-/** `display`: in the title font; otherwise the text font, `bold` for its semibold */
-const drawCenteredText = (ctx: CanvasRenderingContext2D, lines: { text: string; size: number; color: string; weight?: 'bold'; display?: boolean }[]) => {
-    ctx.fillStyle = 'rgba(12, 10, 9, 0.72)';
-    ctx.fillRect(0, 0, W, H);
+type TextLine = { text: string; size: number; color: string; weight?: 'bold'; display?: boolean };
+
+// In a line of text, a key is written in brackets: "[Space]", "[P]" ([Left] and [Right] are
+// arrows); a piece of the game in braces: "{golden}", drawn as it looks in the game
+const INLINE_PATTERN = /\[([^\]]+)\]|\{(popcorn|golden|burnt|kernel)\}/g;
+
+const keyHeightOf = (size: number) => Math.round(size * 1.5);
+const hasInline = (line: TextLine) => !line.display && /[[{]/.test(line.text);
+const lineHeightOf = (line: TextLine) => {
+    const hasKeys = !line.display && line.text.includes('[');
+    return Math.max(line.size * 1.6, hasKeys ? keyHeightOf(line.size) + 8 : 0);
+};
+
+type LinePart = { text?: string; key?: string; piece?: Kind };
+
+/** A line's text, keys and pieces, in order */
+const partsOf = (text: string) => {
+    const parts: LinePart[] = [];
+    let last = 0;
+    for (const match of text.matchAll(INLINE_PATTERN)) {
+        if (match.index > last) parts.push({ text: text.slice(last, match.index) });
+        parts.push(match[1] ? { key: match[1] } : { piece: match[2] as Kind });
+        last = match.index + match[0].length;
+    }
+    if (last < text.length) parts.push({ text: text.slice(last) });
+    return parts;
+};
+
+// A piece in the text: about as tall as the letters, without the burnt one's smoke (it would reach
+// the line above). The kernel stands in for an "o", so it's smaller.
+const pieceRadiusOf = (kind: Kind, size: number) => (kind === 'kernel' ? size * 0.4 : size * 0.6);
+const pieceWidthOf = (kind: Kind, size: number) => (kind === 'kernel' ? size * 0.62 : size * 1.4);
+
+const drawInlinePiece = (ctx: CanvasRenderingContext2D, kind: Kind, x: number, y: number, size: number) => {
+    const width = pieceWidthOf(kind, size);
+    ctx.save();
+    drawPopcorn(ctx, {
+        kind,
+        x: x + width / 2,
+        // The kernel sits on the line like a letter; the others are centered on it
+        y: kind === 'kernel' ? y + size * 0.08 : y,
+        r: pieceRadiusOf(kind, size),
+        rot: kind === 'kernel' ? 0 : 0.4,
+        vr: 0,
+        vx: 0,
+        vy: 0,
+        seed: 0.42,
+    }, performance.now() / 1000, { smoke: false });
+    ctx.restore();
+};
+
+const isArrowKey = (key: string) => key === 'Left' || key === 'Right';
+
+const keyWidthOf = (ctx: CanvasRenderingContext2D, key: string, size: number) => {
+    const height = keyHeightOf(size);
+    if (isArrowKey(key)) return height;
+    ctx.font = `600 ${Math.round(size * 0.8)}px ${TEXT_FONT}`;
+    return Math.max(height, ctx.measureText(key).width + size * 0.9);
+};
+
+/** A keycap: its face over a darker edge, so it looks pressed into a keyboard */
+const drawKey = (ctx: CanvasRenderingContext2D, key: string, x: number, y: number, size: number) => {
+    const height = keyHeightOf(size);
+    const width = keyWidthOf(ctx, key, size);
+    const top = y - height / 2;
+    const edge = 3;
+
+    ctx.fillStyle = '#0c0a09';
+    ctx.beginPath();
+    ctx.roundRect(x, top + edge, width, height - edge, 5);
+    ctx.fill();
+
+    const face = ctx.createLinearGradient(0, top, 0, top + height - edge);
+    face.addColorStop(0, '#57534e');
+    face.addColorStop(1, '#3f3a36');
+    ctx.fillStyle = face;
+    ctx.beginPath();
+    ctx.roundRect(x, top, width, height - edge, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const centerX = x + width / 2;
+    const centerY = top + (height - edge) / 2;
+    ctx.fillStyle = '#fafaf9';
+    if (isArrowKey(key)) {
+        // An arrow: a shaft and a head, pointing its way
+        const direction = key === 'Left' ? -1 : 1;
+        const reach = size * 0.38;
+        ctx.strokeStyle = '#fafaf9';
+        ctx.lineWidth = Math.max(1.5, size * 0.13);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(centerX - reach * direction, centerY);
+        ctx.lineTo(centerX + reach * direction, centerY);
+        ctx.moveTo(centerX + reach * direction - size * 0.26 * direction, centerY - size * 0.26);
+        ctx.lineTo(centerX + reach * direction, centerY);
+        ctx.lineTo(centerX + reach * direction - size * 0.26 * direction, centerY + size * 0.26);
+        ctx.stroke();
+        ctx.lineCap = 'butt';
+        ctx.lineJoin = 'miter';
+        return;
+    }
+    ctx.font = `600 ${Math.round(size * 0.8)}px ${TEXT_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const total = lines.reduce((sum, line) => sum + line.size * 1.6, 0);
+    ctx.fillText(key, centerX, centerY + 0.5);
+};
+
+/** A line of text with keycaps in it, centered on `centerX` */
+const drawLineWithKeys = (ctx: CanvasRenderingContext2D, line: TextLine, centerX: number, y: number) => {
+    const font = `${line.weight === 'bold' ? 600 : 400} ${line.size}px ${TEXT_FONT}`;
+    const parts = partsOf(line.text);
+    const keyGap = 4;
+    const widths = parts.map((part, i) => {
+        if (part.text !== undefined) {
+            ctx.font = font;
+            return ctx.measureText(part.text).width;
+        }
+        if (part.piece) return pieceWidthOf(part.piece, line.size);
+        // Keys side by side ([Left][Right]) keep a little space between them
+        const nextIsKey = parts[i + 1]?.key !== undefined;
+        return keyWidthOf(ctx, part.key!, line.size) + (nextIsKey ? keyGap : 0);
+    });
+    let x = centerX - widths.reduce((sum, width) => sum + width, 0) / 2;
+    parts.forEach((part, i) => {
+        if (part.text !== undefined) {
+            ctx.font = font;
+            ctx.fillStyle = line.color;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(part.text, x, y);
+        } else if (part.piece) {
+            drawInlinePiece(ctx, part.piece, x, y, line.size);
+        } else {
+            drawKey(ctx, part.key!, x, y, line.size);
+        }
+        x += widths[i];
+    });
+};
+
+/** `display`: in the title font; otherwise the text font, `bold` for its semibold. Keys in brackets. */
+const drawCenteredText = (ctx: CanvasRenderingContext2D, lines: TextLine[]) => {
+    ctx.fillStyle = 'rgba(12, 10, 9, 0.72)';
+    ctx.fillRect(0, 0, W, H);
+    const total = lines.reduce((sum, line) => sum + lineHeightOf(line), 0);
     // Under the machine, above the bucket
     let y = H / 2 - total / 2 + 42;
     lines.forEach((line) => {
-        ctx.font = line.display ? `${line.size}px ${DISPLAY_FONT}` : `${line.weight === 'bold' ? 600 : 400} ${line.size}px ${TEXT_FONT}`;
-        ctx.fillStyle = line.color;
-        ctx.fillText(line.text, W / 2, y);
-        y += line.size * 1.6;
+        const height = lineHeightOf(line);
+        const middle = y + height / 2 - line.size * 0.8;
+        if (hasInline(line)) {
+            drawLineWithKeys(ctx, line, W / 2, middle);
+        } else {
+            ctx.font = line.display ? `${line.size}px ${DISPLAY_FONT}` : `${line.weight === 'bold' ? 600 : 400} ${line.size}px ${TEXT_FONT}`;
+            ctx.fillStyle = line.color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(line.text, W / 2, middle);
+        }
+        y += height;
     });
 };
 
@@ -762,22 +921,22 @@ const draw = (ctx: CanvasRenderingContext2D, game: Game) => {
     if (game.phase === 'intro') {
         drawCenteredText(ctx, [
             { text: 'Popcorn Catch', size: 44, color: '#fde68a', display: true },
-            { text: 'Catch the popcorn. Golden pieces are worth 5.', size: 15, color: '#e7e5e4' },
-            { text: 'Burnt pieces cost a life, unpopped kernels break your combo.', size: 15, color: '#e7e5e4' },
-            { text: 'Arrow keys or the mouse to move · P to pause · M for sound', size: 13, color: '#a8a29e' },
-            { text: 'Press Space or click to start', size: 17, color: '#fafaf9', weight: 'bold' },
+            { text: 'Catch the popcorn {popcorn}  Golden pieces {golden} are worth 5.', size: 15, color: '#e7e5e4' },
+            { text: 'Burnt pieces {burnt} cost a life, unp{kernel}pped kernels break your combo.', size: 15, color: '#e7e5e4' },
+            { text: '[Left] [Right] or the mouse to move  ·  [P] to pause  ·  [M] for sound', size: 13, color: '#a8a29e' },
+            { text: 'Press [Space] or click to start', size: 17, color: '#fafaf9', weight: 'bold' },
         ]);
     } else if (game.phase === 'paused') {
         drawCenteredText(ctx, [
             { text: 'Paused', size: 38, color: '#fafaf9', display: true },
-            { text: 'Press Space or click to keep playing', size: 15, color: '#d6d3d1' },
+            { text: 'Press [Space] or click to keep playing', size: 15, color: '#d6d3d1' },
         ]);
     } else if (game.phase === 'over') {
         drawCenteredText(ctx, [
             { text: 'Game over', size: 42, color: '#fca5a5', display: true },
             { text: `Score: ${game.score}`, size: 24, color: '#fafaf9', display: true },
             { text: game.isNewBest ? 'New best score!' : `Best: ${game.best}`, size: 15, color: game.isNewBest ? '#fbbf24' : '#a8a29e' },
-            { text: 'Press Space or click to play again', size: 16, color: '#fafaf9' },
+            { text: 'Press [Space] or click to play again', size: 16, color: '#fafaf9' },
         ]);
     }
 };

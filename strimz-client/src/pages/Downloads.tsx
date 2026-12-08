@@ -43,6 +43,9 @@ import { twMerge } from 'tailwind-merge';
 let hasCompletedInitialRestore = false;
 const posterLookupAttempted = new Set<string>();
 const posterLookupInFlight = new Set<string>();
+// Posters looked up side by side, and how long to wait before asking again when the server couldn't be reached
+const POSTER_LOOKUPS_AT_ONCE = 4;
+const POSTER_RETRY_MS = 10000;
 
 const pathParts = (filePath: string) => filePath.split(/[/\\]/).filter(Boolean);
 
@@ -698,7 +701,18 @@ const DownloadsPage = () => {
     }, [completedDownloads, searchQuery]);
 
     // Downloads without a poster: find one (by IMDb code when the download has one, else by the
-    // title in its name) and save it under the keys the list reads, the folder and the hash
+    // title in its name) and save it under the keys the list reads, the folder and the hash.
+    // Not cancelled when the list is built again (it is, several times as the page loads): each
+    // poster shows as soon as it's found, and one found after leaving the page is kept for the next
+    // visit. A lookup the server couldn't answer is tried again a little later.
+    const isMountedRef = useRef(true);
+    useEffect(() => {
+        isMountedRef.current = true;
+        return () => {
+            isMountedRef.current = false;
+        };
+    }, []);
+
     useEffect(() => {
         const cache = getDownloadsCache();
         const pending = [...completedDownloads, ...uncompletedDownloads]
@@ -714,35 +728,38 @@ const DownloadsPage = () => {
             .filter(({ key }) => !posterLookupAttempted.has(key) && !posterLookupInFlight.has(key));
         if (!pending.length) return;
 
-        let cancelled = false;
         pending.forEach(({ key }) => posterLookupInFlight.add(key));
+        const queue = [...pending];
+        let failed = false;
 
-        (async () => {
-            let found = false;
-            for (const { item, key, releaseName, imdbCode } of pending) {
+        const lookUp = async () => {
+            for (let next = queue.shift(); next; next = queue.shift()) {
+                const { item, key, releaseName, imdbCode } = next;
                 try {
-                    if (cancelled) return;
-                    const poster = await findPosterForRelease(releaseName, imdbCode)
-                        || (item.title && item.title !== releaseName ? await findPosterForRelease(item.title) : '');
+                    const poster = await findPosterForRelease(releaseName, imdbCode, { strict: true })
+                        || (item.title && item.title !== releaseName ? await findPosterForRelease(item.title, null, { strict: true }) : '');
+                    // Asked and answered, found or not: not asked again this session
                     posterLookupAttempted.add(key);
                     if (!poster) continue;
                     if (item.name) saveDownloadPoster(item.name, poster);
                     if (item.title) saveDownloadPoster(item.title, poster);
                     if (item.hash) updateCachedPoster(item.hash, poster);
-                    found = true;
+                    if (isMountedRef.current) setCacheValidationVersion((version) => version + 1);
+                } catch {
+                    // The server couldn't be asked (still starting, say): left for the retry
+                    failed = true;
                 } finally {
                     posterLookupInFlight.delete(key);
                 }
             }
-            if (found && !cancelled) setCacheValidationVersion((version) => version + 1);
-        })();
-
-        return () => {
-            cancelled = true;
-            pending.forEach(({ key }) => {
-                if (!posterLookupAttempted.has(key)) posterLookupInFlight.delete(key);
-            });
         };
+
+        Promise.all(Array.from({ length: POSTER_LOOKUPS_AT_ONCE }, lookUp)).then(() => {
+            // Building the list again runs this effect again, which asks for what failed
+            if (failed) setTimeout(() => {
+                if (isMountedRef.current) setCacheValidationVersion((version) => version + 1);
+            }, POSTER_RETRY_MS);
+        });
     }, [completedDownloads, uncompletedDownloads]);
 
     const throttledSetDownloadInfo = useRef(
