@@ -452,8 +452,10 @@ const startStream = (req: Request, res: Response, torrent: WebTorrent.Torrent) =
             return res.status(404).json({ error: "File not found. Please try again using with a different torrent." });
         }
         
+        // The file stays selected when a request closes: the player opens and drops several (the
+        // preload's, then its own range requests), and a movie paused under Popcorn Catch makes
+        // none, so the download would stop while it waits. Pausing or stopping deselects it.
         req.on('close', () => {
-            videoFile.deselect();
             res.end();
         });
 
