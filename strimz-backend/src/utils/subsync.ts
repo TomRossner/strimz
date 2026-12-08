@@ -2,18 +2,18 @@ import { spawn } from 'child_process';
 import { createRequire } from 'module';
 
 /**
- * Subtitles that are right but out of sync: finds the delay that lines them up with the movie.
+ * Subtitles that are right but out of sync: finds the timing that lines them up with the movie.
  *
- * The movie's audio is turned into a "someone is talking" signal (louder than the background in
- * the voice band), the subtitles into a "a line is shown" signal, and the delay is the shift that
- * makes the two agree best. Works for a constant shift (the usual case: a release with a different
- * intro); subtitles made for another frame rate drift instead, and no single delay fits them.
+ * The movie's audio is turned into a "someone is talking" signal, the subtitles into a "a line is
+ * shown" signal, and the delay is the shift that makes the two agree best. Subtitles timed for
+ * another frame rate also run at another speed (they drift): see findTiming and the controller,
+ * which compares two stretches of the movie.
  */
 
 const ffmpegPath: string | null = createRequire(import.meta.url)('ffmpeg-static');
 
-/** Samples per second of the audio analysed: enough for speech */
-const SAMPLE_RATE = 8000;
+/** Samples per second of the audio analysed: enough for speech and the hiss above it */
+const SAMPLE_RATE = 16000;
 /** One step of the signals: 10ms */
 const FRAME_SECONDS = 0.01;
 const SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_SECONDS;
@@ -24,9 +24,11 @@ const EXTRACT_TIMEOUT_MS = 120000;
 export type SyncCue = { start: number; end: number };
 
 export type SyncResult = {
-    /** What to set the player's delay to: the subtitle time shown at movie time t is t + delay */
+    /** The subtitle time shown at movie time t is t * rate + delay */
     delay: number;
-    /** How well the subtitles fit the speech with that delay (a correlation, -1 to 1) */
+    /** 1 for subtitles timed for this release's speed */
+    rate: number;
+    /** How well the subtitles fit the speech with that timing (a correlation, -1 to 1) */
     confidence: number;
     /** The delays found by each half of the stretch on its own */
     halves: [number, number];
@@ -43,11 +45,11 @@ const MIN_FIT = 0.18;
 export type ChannelLayout = 'surround' | 'stereo' | 'mono';
 
 /**
- * Two signals in which dialogue stands out: where it is mixed, and the rest. Surround puts it in
- * the centre speaker; stereo puts it in the middle (the same in both speakers), where music and
- * effects are mostly spread wide. Mono can't tell them apart: the rest is silence.
+ * Where the dialogue is mixed, and the rest. Surround puts it in the centre speaker; stereo in the
+ * middle (the same in both speakers), where music and effects are mostly spread wide. Mono has no
+ * rest: the hiss above the voice (see speechFrames) stands in for it.
  */
-const DIALOGUE_FILTERS: Record<ChannelLayout, string> = {
+const DIALOGUE_PAN: Record<ChannelLayout, string> = {
     surround: 'pan=stereo|c0=FC|c1=0.5*FL+0.5*FR',
     stereo: 'pan=stereo|c0=0.5*FL+0.5*FR|c1=0.5*FL-0.5*FR',
     mono: 'pan=stereo|c0=c0|c1=0*c0',
@@ -69,16 +71,20 @@ export const detectSpeech = (src: string, start: number, duration: number, audio
     new Promise((resolve, reject) => {
         if (!ffmpegPath) return reject(new Error('ffmpeg is not available'));
 
+        // Three channels: the dialogue and the rest in the voice band, and the dialogue's hiss
+        const graph = `[0:a:${audio}]${DIALOGUE_PAN[layout]},asplit[voice][hiss];`
+            + '[voice]highpass=f=250,lowpass=f=3000[v];'
+            + '[hiss]pan=mono|c0=c0,highpass=f=4000[h];'
+            + '[v][h]amerge=inputs=2[out]';
+
         const ffmpeg = spawn(ffmpegPath, [
             '-hide_banner', '-nostdin', '-loglevel', 'error',
             '-protocol_whitelist', 'http,tcp',
             ...(start > 0 ? ['-ss', start.toFixed(3)] : []),
             '-i', src,
             '-t', duration.toFixed(3),
-            '-map', `0:a:${audio}`,
-            '-vn', '-sn', '-dn',
-            // The dialogue and the rest, in the voice band (less music bass, hiss and effects)
-            '-af', `${DIALOGUE_FILTERS[layout]},highpass=f=250,lowpass=f=3000`,
+            '-filter_complex', graph,
+            '-map', '[out]',
             '-ar', String(SAMPLE_RATE),
             '-f', 's16le', 'pipe:1',
         ], { windowsHide: true });
@@ -107,39 +113,79 @@ export const detectSpeech = (src: string, start: number, duration: number, audio
         });
     });
 
+const percentile = (values: Float64Array, fraction: number) => {
+    const sorted = Float64Array.from(values).sort();
+    return sorted[Math.floor((sorted.length - 1) * fraction)] ?? 0;
+};
+
+/** 1 where the value is above `share` of the way from this stretch's quiet (15%) to loud (95%) */
+const aboveShare = (values: Float64Array, share: number) => {
+    const low = percentile(values, 0.15);
+    const high = percentile(values, 0.95);
+    const threshold = low + (high - low) * share;
+    return Uint8Array.from(values, (value) => (value > threshold ? 1 : 0));
+};
+
+/** Moving average over `width` frames (the window ending at each frame) */
+const movingAverage = (values: Float64Array, width: number) => {
+    const out = new Float64Array(values.length);
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) {
+        sum += values[i];
+        if (i >= width) sum -= values[i - width];
+        out[i] = sum / Math.min(i + 1, width);
+    }
+    return out;
+};
+
 /**
- * 16-bit samples, two channels (the dialogue, the rest) to talking (1) or not (0) per 10ms frame:
- * where the dialogue channel is clearly louder than the rest. Tried on movies with known
- * subtitles, that finds the right delay every time where plain loudness often doesn't (music
- * and effects are loud too).
+ * How much the loudness wobbles at the pace of syllables (2-8 times a second), around each frame.
+ * Talking does; music, ambience and most effects are steadier.
+ */
+const syllableRhythm = (levels: Float64Array) => {
+    const fast = movingAverage(levels, 5);
+    const slow = movingAverage(levels, 25);
+    const wobble = movingAverage(fast.map((value, i) => (value - slow[i]) ** 2), 30);
+    // Centred on the frame (the averages trail it by about 150ms)
+    return wobble.map((_, i) => wobble[Math.min(wobble.length - 1, i + 15)]);
+};
+
+/**
+ * 16-bit samples, three channels (the dialogue and the rest in the voice band, the dialogue's
+ * hiss) to talking (1) or not (0) per 10ms frame: where the dialogue is clearly louder than the
+ * rest, at the rhythm of syllables. Tried on movies with known subtitles (as they are and mixed
+ * down to mono), that finds the right delay every time where loudness alone is often fooled.
  */
 export const speechFrames = (pcm: Buffer): Uint8Array => {
-    const frameCount = Math.floor(pcm.length / 4 / SAMPLES_PER_FRAME);
-    const levels = new Float64Array(frameCount);
+    const frameCount = Math.floor(pcm.length / 6 / SAMPLES_PER_FRAME);
+    const dialogue = new Float64Array(frameCount);
+    const rest = new Float64Array(frameCount);
+    const hiss = new Float64Array(frameCount);
+    const dB = (sum: number) => 10 * Math.log10(sum / SAMPLES_PER_FRAME + 1);
 
     for (let frame = 0; frame < frameCount; frame++) {
-        let dialogue = 0;
-        let rest = 0;
+        let d = 0;
+        let r = 0;
+        let h = 0;
         for (let i = 0; i < SAMPLES_PER_FRAME; i++) {
-            const at = (frame * SAMPLES_PER_FRAME + i) * 4;
-            const d = pcm.readInt16LE(at);
-            const r = pcm.readInt16LE(at + 2);
-            dialogue += d * d;
-            rest += r * r;
+            const at = (frame * SAMPLES_PER_FRAME + i) * 6;
+            d += pcm.readInt16LE(at) ** 2;
+            r += pcm.readInt16LE(at + 2) ** 2;
+            h += pcm.readInt16LE(at + 4) ** 2;
         }
-        // How much louder the dialogue is, in dB (the +1 keeps digital silence finite)
-        levels[frame] = 10 * Math.log10(dialogue / SAMPLES_PER_FRAME + 1) - 10 * Math.log10(rest / SAMPLES_PER_FRAME + 1);
+        dialogue[frame] = dB(d);
+        rest[frame] = dB(r);
+        hiss[frame] = dB(h);
     }
 
-    // Against this movie's own range, whatever its volume and mix
-    const sorted = Float64Array.from(levels).sort();
-    const low = sorted[Math.floor(frameCount * 0.15)] ?? 0;
-    const high = sorted[Math.floor(frameCount * 0.95)] ?? 0;
-    const threshold = low + (high - low) * 0.5;
+    // Mono, even when it says stereo (old films: the same sound in both speakers): the rest is
+    // silent, and the hiss stands in for it (speech is loud in the voice band, not above it)
+    const isMono = percentile(rest, 0.95) < percentile(dialogue, 0.5) - 30;
+    const against = isMono ? hiss : rest;
 
-    const speech = new Uint8Array(frameCount);
-    for (let frame = 0; frame < frameCount; frame++) speech[frame] = levels[frame] > threshold ? 1 : 0;
-    return speech;
+    const standsOut = aboveShare(dialogue.map((value, i) => value - against[i]), 0.4);
+    const rhythmic = aboveShare(syllableRhythm(dialogue), 0.2);
+    return standsOut.map((value, i) => value & rhythmic[i]);
 };
 
 /** Averages each `factor` frames into one */
@@ -154,8 +200,8 @@ const downsample = (signal: ArrayLike<number>, factor: number) => {
 };
 
 /**
- * Pearson correlation of `a` with `b` shifted by each lag in [0, lagCount): a[i] against
- * b[i + lag]. `b` is longer than `a` by lagCount - 1.
+ * Pearson correlation of `a` with `b` shifted by each lag: a[i] against b[i + lag]. `b` is longer
+ * than `a` by the largest lag.
  */
 const correlate = (a: Float64Array, b: Float64Array, lags: number[]) => {
     const n = a.length;
@@ -224,23 +270,116 @@ const bestDelay = (speech: ArrayLike<number>, windowStart: number, cues: SyncCue
 
 /**
  * The delay (within ±maxShift seconds) that best lines the cues up with the speech heard from
- * `windowStart` on (in 10ms frames). Trusted when each half of the stretch, matched on its own,
- * finds the same delay: subtitles for another movie (or none of the right lines) find a
- * different best each time.
+ * `windowStart` on (in 10ms frames), for subtitles at this release's speed. Trusted when each
+ * half of the stretch, matched on its own, finds the same delay: subtitles for another movie (or
+ * none of the right lines) find a different best each time.
  */
-export const findDelay = (speech: ArrayLike<number>, windowStart: number, cues: SyncCue[], maxShift: number): SyncResult => {
+export const findDelay = (
+    speech: ArrayLike<number>,
+    windowStart: number,
+    cues: SyncCue[],
+    maxShift: number,
+    { maxHalfDisagreement = MAX_HALF_DISAGREEMENT_SECONDS, minFit = MIN_FIT } = {},
+): SyncResult => {
     const whole = bestDelay(speech, windowStart, cues, maxShift);
     const half = Math.floor(speech.length / 2);
     const toArray = (from: number, to: number) => Float64Array.from({ length: to - from }, (_, i) => speech[from + i]);
     const first = bestDelay(toArray(0, half), windowStart, cues, maxShift);
     const second = bestDelay(toArray(half, speech.length), windowStart + half * FRAME_SECONDS, cues, maxShift);
 
-    const halvesAgree = Math.abs(first.delay - whole.delay) <= MAX_HALF_DISAGREEMENT_SECONDS
-        && Math.abs(second.delay - whole.delay) <= MAX_HALF_DISAGREEMENT_SECONDS;
+    const halvesAgree = Math.abs(first.delay - whole.delay) <= maxHalfDisagreement
+        && Math.abs(second.delay - whole.delay) <= maxHalfDisagreement;
     return {
         delay: whole.delay,
+        rate: 1,
         confidence: Math.round(whole.fit * 1000) / 1000,
         halves: [first.delay, second.delay],
-        isConfident: halvesAgree && whole.fit >= MIN_FIT,
+        isConfident: halvesAgree && whole.fit >= minFit,
     };
+};
+
+/**
+ * Speeds subtitles are commonly off by, as subtitle time per movie second: timed for a PAL
+ * release (25 fps, played 4% fast) on a film release (24 or 23.976), or the other way round.
+ * These drift too fast for one delay to fit even a single stretch, so each is tried there. The
+ * small ones (23.976 against 24: 0.1%) only show over a longer span: see rateFromTwoStretches.
+ */
+const FAST_RATES = [25 / 24, 24 / 25, 25 / 23.976, 23.976 / 25];
+
+/** Frame rates subtitles are timed for */
+const SUBTITLE_FPS = [23.976, 24, 25];
+
+/**
+ * The speeds subtitles can run at against a movie of this frame rate (ffmpeg rounds 23.976 to
+ * 23.98): subtitle seconds per movie second for subtitles timed for each common frame rate. Knowing
+ * the movie's own rate settles the ambiguous pairs (25 against 24 or 23.976 differ by only 0.1%).
+ * Without it, every combination.
+ */
+export const speedsFor = (fps: number | null) => {
+    const movie = fps === null ? null : SUBTITLE_FPS.find((rate) => Math.abs(rate - fps) < 0.02) ?? fps;
+    const all = movie === null
+        ? KNOWN_RATES
+        : SUBTITLE_FPS.map((subtitles) => movie / subtitles).filter((rate) => Math.abs(rate - 1) > 0.0001);
+    return { all, fast: all.filter((rate) => Math.abs(rate - 1) > 0.02) };
+};
+
+/**
+ * Common speed differences, to snap a measured one to. Two stretches half an hour apart measure
+ * it to within ~0.03% (each delay to within ~0.3s): closer to no difference than 0.04% is none,
+ * and the film/NTSC difference (24 against 23.976 fps, 0.1%) is caught from 0.04% to 0.19%.
+ */
+const KNOWN_RATES = [24 / 23.976, 23.976 / 24, 25 / 24, 24 / 25, 25 / 23.976, 23.976 / 25];
+const NO_DRIFT_WITHIN = 0.0004;
+const RATE_SNAP = 0.0009;
+
+/**
+ * How the second stretch, searched only near the first one's delay, is trusted: a looser check
+ * of its halves (a chance match can't be far off there, and an old mono soundtrack is noisy)
+ */
+export const DRIFT_CHECK_TRUST = { maxHalfDisagreement: 1, minFit: 0.1 };
+
+/**
+ * Like findDelay, also trying subtitles timed for a PAL release: the best trusted timing. For a
+ * speed r, the cues' times divided by r are at this release's speed, off by delay / r.
+ */
+export const findTiming = (
+    speech: ArrayLike<number>,
+    windowStart: number,
+    cues: SyncCue[],
+    maxShift: number,
+    fastRates: number[] = FAST_RATES,
+): SyncResult => {
+    const atSpeed = findDelay(speech, windowStart, cues, maxShift);
+    if (atSpeed.isConfident) return atSpeed;
+
+    let best = atSpeed;
+    for (const rate of fastRates) {
+        const scaled = cues.map((cue) => ({ start: cue.start / rate, end: cue.end / rate }));
+        const result = findDelay(speech, windowStart, scaled, maxShift);
+        if (!result.isConfident || (best.isConfident && result.confidence <= best.confidence)) continue;
+        best = { ...result, rate, delay: Math.round(result.delay * rate * 1000) / 1000 };
+    }
+    return best;
+};
+
+/**
+ * The timing from two trusted stretches: the delay at each (measured at its middle) gives the
+ * speed. Snapped to a common speed difference when it is one; none at all (1) when the two agree.
+ */
+export const rateFromTwoStretches = (
+    first: { at: number; delay: number },
+    second: { at: number; delay: number },
+    knownRates: number[] = KNOWN_RATES,
+): { rate: number; delay: number } | null => {
+    const span = second.at - first.at;
+    if (Math.abs(span) < 600) return null;
+    const measured = 1 + (second.delay - first.delay) / span;
+    // Further off than any release speed: not a speed difference (another cut, say)
+    if (Math.abs(measured - 1) > 0.05) return null;
+    if (Math.abs(measured - 1) < NO_DRIFT_WITHIN) return { rate: 1, delay: first.delay };
+    const known = knownRates.find((rate) => Math.abs(rate - measured) <= RATE_SNAP);
+    const rate = known ?? Math.round(measured * 100000) / 100000;
+    // Through the first stretch's middle: t * rate + delay = t + first.delay there
+    const delay = first.at + first.delay - first.at * rate;
+    return { rate, delay: Math.round(delay * 1000) / 1000 };
 };

@@ -48,7 +48,7 @@ export const isRTL = (lang) => {
 // Hebrew, Arabic, Syriac, Thaana, NKo... plus presentation forms
 const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 const TAG = /<\/?[^>]+>/g;
-const LEADING_PUNCT = /^[\s\-\u2013]*[.,!?\u2026:;]/;
+const LEADING_PUNCT = /^[\s\-\u2013"'\u05f3\u05f4]*[.,!?\u2026:;]/;
 const TRAILING_PUNCT = /[.,!?\u2026:;]["'\u201D]?\s*$/;
 
 const convertLegacyStylingToHTML = (text) => {
@@ -117,9 +117,22 @@ const fixVisualOrderLine = (line) => {
         core = leadingDash[2];
     }
 
-    const leadingPunct = core.match(/^([.,!?\u2026:;]+)\s*([\s\S]+)$/);
-    if (leadingPunct) {
-        core = `${leadingPunct[2]}${leadingPunct[1]}`;
+    // The closing punctuation stored at the start, quotes included and reversed:
+    // '. "\u05d1\u05de\u05e8\u05e1\u05d9\u05d9, \u05dc\u05db\u05d5 \u05dc"\u05de\u05dc\u05d5\u05df \u05d4\u05e2\u05d5\u05dc\u05dd' -> '\u05d1\u05de\u05e8\u05e1\u05d9\u05d9, \u05dc\u05db\u05d5 \u05dc"\u05de\u05dc\u05d5\u05df \u05d4\u05e2\u05d5\u05dc\u05dd".' Only a run with a sentence
+    // mark moves, or a quote left without its pair: a line can open with a quote of its own
+    // ('"\u05de\u05d1\u05e6\u05e2 "\u05ea\u05d4 \u05dc\u05e9\u05e0\u05d9\u05d9\u05dd' -> '\u05de\u05d1\u05e6\u05e2 "\u05ea\u05d4 \u05dc\u05e9\u05e0\u05d9\u05d9\u05dd"')
+    const leadingPunct = core.match(/^([.,!?\u2026:;"'\u05f3\u05f4][.,!?\u2026:;"'\u05f3\u05f4\s]*?)\s*([^\s.,!?\u2026:;"'\u05f3\u05f4][\s\S]*)$/);
+    // The rest's quotes, gershayim between letters (ע"י) aside, end on one that opens and never
+    // closes: the leading quote is its closing one. ('"שלום" אמר' ends on a closing one: kept)
+    const isUnpairedQuote = (run, rest) => {
+        if (!/^"$/.test(run.replace(/\s+/g, ''))) return false;
+        const quotes = [...rest.matchAll(/"/g)].filter(({ index }) => !(/\S/.test(rest[index - 1] ?? '') && /\S/.test(rest[index + 1] ?? '')));
+        const last = quotes.at(-1);
+        return quotes.length % 2 === 1 && /\s/.test(rest[last.index - 1] ?? ' ');
+    };
+    if (leadingPunct && (/[.,!?\u2026:;]/.test(leadingPunct[1]) || isUnpairedQuote(leadingPunct[1], leadingPunct[2]))) {
+        const closing = [...leadingPunct[1].replace(/\s+/g, '')].reverse().join('');
+        core = `${leadingPunct[2]}${closing}`;
     }
 
     return `${openTags}${dash}${core}${closeTags}`;

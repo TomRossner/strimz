@@ -17,6 +17,8 @@ export type WatchedSubtitle = {
     /** OpenSubtitles file ID; empty for a file chosen from the computer */
     fileId?: string | null;
     delay?: number;
+    /** Speed correction (see the subtitle rate in the movies store); 1 when missing */
+    rate?: number;
 };
 
 export type WatchHistoryItem = {

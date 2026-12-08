@@ -25,6 +25,7 @@ import { setSelectedMovie } from '@/store/movies/movies.slice';
 import { resumeItem } from '@/utils/resumeWatch';
 import { useMissingPosters } from './useMissingPosters';
 import PosterPlaceholder from './PosterPlaceholder';
+import WithTooltip from './WithTooltip';
 
 /** A watched item's title: the movie's, or the one in its release name ("Fight Club" for "Fight.Club.1999.1080p...") */
 const displayTitleOf = (item: WatchHistoryItem) => (
@@ -190,7 +191,7 @@ export const ContinueWatching = () => {
                                 key={item.key}
                                 type='button'
                                 onClick={() => resumeItem(item, dispatch, navigate)}
-                                title={`Continue ${displayTitle}`}
+                                aria-label={`Continue ${displayTitle}`}
                                 className={`group flex shrink-0 cursor-pointer active:cursor-grabbing flex-col justify-start text-left ${isEpisode ? 'w-[220px] sm:w-[260px]' : 'w-[120px] sm:w-[140px] md:w-[160px]'}`}
                             >
                                 <span className={`relative block overflow-hidden rounded-sm bg-stone-800 ${isEpisode ? 'aspect-video' : 'aspect-[2/3]'}`}>
@@ -203,9 +204,12 @@ export const ContinueWatching = () => {
                                     {/* The subtitles resuming brings back */}
                                     <SubtitleBadge subtitle={item.subtitle} />
                                     <span className='absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100'>
-                                        <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
-                                            <BsPlayFill className='ml-0.5 text-3xl' />
-                                        </span>
+                                        {/* The tooltip is on the play icon */}
+                                        <WithTooltip label={item.position > 0 ? `Continue ${displayTitle} from ${formatTime(item.position)}` : `Continue ${displayTitle}`}>
+                                            <span className='flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg'>
+                                                <BsPlayFill className='ml-0.5 text-3xl' />
+                                            </span>
+                                        </WithTooltip>
                                     </span>
                                     {item.duration > 0 && (
                                         <span className='absolute bottom-0 left-0 right-0 z-10 h-1 bg-black/60'>

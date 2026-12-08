@@ -7,14 +7,15 @@ import TimeTrack from './TimeTrack';
 import VolumeSlider from './VolumeSlider';
 import { PiArrowArcLeft, PiArrowArcRight, PiSubtitlesLight } from 'react-icons/pi';
 import { useAppDispatch, useAppSelector } from '@/store/hooks';
-import { selectSubtitleFilePath, selectSubtitleDelay, selectIsSubtitlesEnabled, selectMovie, selectSubtitleLang, selectAvailableSubtitlesLanguages, selectMoviesMap, selectLanguageFiles, selectSelectedSubtitleFileId, selectExternalTorrent } from '@/store/movies/movies.selectors';
-import { setIsSubtitlesEnabled, setSubtitleFilePath, setSubtitleLang, setAvailableSubtitlesLanguages, setSubtitleDelay, setVttSubtitlesContent, setSelectedMovie, setLanguageFiles, setSelectedSubtitleFileId } from '@/store/movies/movies.slice';
+import { selectSubtitleFilePath, selectSubtitleDelay, selectSubtitleRate, selectIsSubtitlesEnabled, selectMovie, selectSubtitleLang, selectAvailableSubtitlesLanguages, selectMoviesMap, selectLanguageFiles, selectSelectedSubtitleFileId, selectExternalTorrent } from '@/store/movies/movies.selectors';
+import { setIsSubtitlesEnabled, setSubtitleFilePath, setSubtitleLang, setAvailableSubtitlesLanguages, setSubtitleDelay, setSubtitleRate, setVttSubtitlesContent, setSelectedMovie, setLanguageFiles, setSelectedSubtitleFileId } from '@/store/movies/movies.slice';
 import { closeModal, openModal } from '@/store/modals/modals.slice';
 import SubtitlesStyleDialog from './SubtitlesStyleDialog';
 import SubtitleDelayInput from './SubtitleDelayInput';
-import { useSubtitleAutoSync } from './useSubtitleAutoSync';
-import { Cue } from '@/utils/types';
+import { describeSubtitleRate, SubtitleAutoSync } from './useSubtitleAutoSync';
 import LoadingIcon from '../LoadingIcon';
+import { RxCross2 } from 'react-icons/rx';
+import WithTooltip from '../WithTooltip';
 import SubtitleFontSizeControl from './SubtitleFontSizeControl';
 import { selectSubtitleColorPicker, selectSubtitlesSelectorTab, selectSubtitlesSizeModal } from '@/store/modals/modals.selectors';
 import { PLAYER_CONTROLS_KEY_BINDS, SKIP_BACK_SECONDS, SKIP_FORWARD_SECONDS } from '@/utils/constants';
@@ -54,10 +55,8 @@ interface ControlsProps {
     handleSkipBackward: () => void;
     /** The user removed the subtitles file (X in the subtitles panel) */
     onSubtitleRemoved?: () => void;
-    /** The video being played (the server's stream), for auto-sync */
-    playbackSrc: string;
-    /** The subtitles' lines, for auto-sync */
-    subtitleCues: Cue[];
+    /** Subtitle auto-sync, run from the subtitles panel (its toast shows over the video) */
+    autoSync: SubtitleAutoSync;
 }
 
 const Controls = ({
@@ -76,8 +75,7 @@ const Controls = ({
     handleSkipForward,
     handleSkipBackward,
     onSubtitleRemoved,
-    playbackSrc,
-    subtitleCues,
+    autoSync,
 }: ControlsProps) => {
     const dispatch = useAppDispatch();
     const [searchParams] = useSearchParams();
@@ -90,6 +88,7 @@ const Controls = ({
     const isSubtitlesEnabled = useAppSelector(selectIsSubtitlesEnabled);
     const isSubtitlesSizeModalOpen = useAppSelector(selectSubtitlesSizeModal);
     const subtitleDelay = useAppSelector(selectSubtitleDelay);
+    const subtitleRate = useAppSelector(selectSubtitleRate);
     const selectedMovie = useAppSelector(selectMovie);
     const moviesMap = useAppSelector(selectMoviesMap);
     const subtitleLang = useAppSelector(selectSubtitleLang);
@@ -98,7 +97,6 @@ const Controls = ({
     const selectedSubtitleFileId = useAppSelector(selectSelectedSubtitleFileId);
     const externalTorrent = useAppSelector(selectExternalTorrent);
     const settings = useAppSelector(selectSettings);
-    const autoSync = useSubtitleAutoSync(videoRef, playbackSrc, subtitleCues);
     
     // Try to get movie from store using slug, fallback to selectedMovie
     const slug = params.slug;
@@ -1206,51 +1204,81 @@ const Controls = ({
                     </div>
                 </div>
                 
-                <div className='border-b border-stone-500 py-1 flex flex-col w-full items-center justify-between gap-1 select-none'>
-                    <div className='w-full flex'>
-                        <span className='text-start text-[16px] text-white w-full'>Delay</span>
-                        
-                        <div className='flex items-center gap-2 w-full'>
-                            <SubtitleDelayInput
-                                value={subtitleDelay}
-                                onChange={(value) => dispatch(setSubtitleDelay(value))}
-                            />
-                            <span className='text-sm text-stone-400'>seconds</span>
-                        </div>
+                {/* Timing: the delay (typed or stepped), auto-sync, and a speed correction when there is one */}
+                <div className='border-b border-stone-500 pb-3 flex flex-col w-full gap-2 select-none'>
+                    <div className='flex items-center justify-between'>
+                        <span className='text-sm text-stone-400'>Delay</span>
+                        {(subtitleDelay !== 0 || subtitleRate !== 1) && (
+                            <button
+                                type='button'
+                                onClick={(e) => {
+                                    stop(e);
+                                    dispatch(setSubtitleDelay(0));
+                                    dispatch(setSubtitleRate(1));
+                                }}
+                                className='text-xs text-blue-500 hover:text-blue-400 cursor-pointer'
+                            >
+                                Reset
+                            </button>
+                        )}
                     </div>
-                    <div className='w-full flex items-center justify-between'>
-                        {/* Finds the delay from the movie's dialogue around here */}
-                        <Button
+
+                    <SubtitleDelayInput
+                        value={subtitleDelay}
+                        onChange={(value) => dispatch(setSubtitleDelay(value))}
+                    />
+
+                    {/* Finds the timing from the movie's dialogue around here; the result shows over the video */}
+                    <WithTooltip
+                        label={autoSync.isAvailable
+                            ? 'Listens to the dialogue around this point of the movie and sets the delay (and the speed, for subtitles timed for another frame rate)'
+                            : 'Auto-sync needs subtitles and a movie played by Strimz'}
+                        wrap
+                        wrapperClassName='flex w-full'
+                    >
+                        <button
+                            type='button'
                             onClick={(e) => {
                                 stop(e);
                                 autoSync.sync();
                             }}
                             disabled={!autoSync.isAvailable || autoSync.state.status === 'syncing'}
-                            title={autoSync.isAvailable
-                                ? 'Find the delay by listening to the dialogue around this point of the movie'
-                                : 'Auto-sync needs subtitles and a movie played by Strimz'}
-                            className='py-0 bg-transparent hover:bg-stone-700 text-sm text-blue-500 gap-1 hover:text-blue-400 disabled:opacity-60 disabled:hover:bg-transparent'
+                            className='flex h-8 w-full items-center justify-center gap-2 rounded-sm bg-stone-700 text-sm font-medium text-blue-400 transition-colors hover:bg-stone-600 hover:text-blue-300 cursor-pointer disabled:cursor-default disabled:opacity-60 disabled:hover:bg-stone-700 disabled:hover:text-blue-400'
                         >
-                            {autoSync.state.status === 'syncing'
-                                ? <LoadingIcon size={14} />
-                                : <MdAutoFixHigh />}
-                            {autoSync.state.status === 'syncing' ? 'Syncing…' : 'Auto-sync'}
-                        </Button>
-                        <Button
-                            onClick={(e) => {
-                                stop(e);
-                                dispatch(setSubtitleDelay(0));
-                            }}
-                            className='py-0 bg-transparent hover:bg-stone-700 text-sm text-blue-500 gap-1 hover:text-blue-400'
-                        >Reset</Button>
-                    </div>
-                    {(autoSync.state.status === 'done' || autoSync.state.status === 'failed') && (
-                        <p
-                            role='status'
-                            className={twMerge('w-full text-start text-xs', autoSync.state.status === 'done' ? 'text-green-400' : 'text-amber-300')}
-                        >
-                            {autoSync.state.message}
-                        </p>
+                            {autoSync.state.status === 'syncing' ? (
+                                <>
+                                    <LoadingIcon size={14} />
+                                    Listening to the dialogue…
+                                </>
+                            ) : (
+                                <>
+                                    <MdAutoFixHigh className='text-base' />
+                                    Auto-sync
+                                </>
+                            )}
+                        </button>
+                    </WithTooltip>
+
+                    {subtitleRate !== 1 && (
+                        <div className='flex items-center gap-2 rounded-sm border border-stone-600 bg-stone-900/60 px-2 py-1 text-xs text-stone-300'>
+                            <MdSpeed className='shrink-0 text-sm text-green-400' />
+                            <span className='grow'>
+                                Speed corrected: <span className='font-medium text-white'>{describeSubtitleRate(subtitleRate)}</span>
+                            </span>
+                            <WithTooltip label='Remove the speed correction'>
+                                <button
+                                    type='button'
+                                    aria-label='Remove the speed correction'
+                                    onClick={(e) => {
+                                        stop(e);
+                                        dispatch(setSubtitleRate(1));
+                                    }}
+                                    className='shrink-0 text-stone-400 hover:text-white cursor-pointer'
+                                >
+                                    <RxCross2 />
+                                </button>
+                            </WithTooltip>
+                        </div>
                     )}
                 </div>
 

@@ -21,6 +21,7 @@ export const selectExternalTorrent = (state: RootState) => state.movies.external
 export const selectPendingMagnet = (state: RootState) => state.movies.pendingMagnet;
 export const selectSubtitlesSize = (state: RootState) => state.movies.subtitlesSize;
 export const selectSubtitleDelay = (state: RootState) => state.movies.subtitleDelay;
+export const selectSubtitleRate = (state: RootState) => state.movies.subtitleRate;
 export const selectSelectedTorrent = (state: RootState) => state.movies.selectedTorrent;
 export const selectVttSubtitlesContent = (state: RootState) => state.movies.vttSubtitlesContent;
 export const selectAvailableSubtitlesLanguages = (state: RootState) => state.movies.availableSubtitlesLanguages;

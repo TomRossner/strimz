@@ -12,9 +12,9 @@ import { twMerge } from 'tailwind-merge';
 import '../../styles/playbackRangeInput.css';
 import '../../styles/volumeRangeInput.css';
 import Controls from './Controls';
-import { selectMovie, selectSubtitleFilePath, selectSubtitleLang, selectIsSubtitlesEnabled, selectSubtitleDelay, selectSelectedSubtitleFileId } from '@/store/movies/movies.selectors';
+import { selectMovie, selectSubtitleFilePath, selectSubtitleLang, selectIsSubtitlesEnabled, selectSubtitleDelay, selectSubtitleRate, selectSelectedSubtitleFileId } from '@/store/movies/movies.selectors';
 import { selectMovieDownloadInfoPanel, selectSubtitleColorPicker, selectSubtitlesSelectorTab, selectSubtitlesSizeModal } from '@/store/modals/modals.selectors';
-import { setIsSubtitlesEnabled, setVttSubtitlesContent, setAvailableSubtitlesLanguages, setSubtitleLang, setSubtitleFilePath, setSubtitleDelay, setSelectedMovie, setSelectedSubtitleFileId, setSelectedTorrent, setLanguageFiles, setExternalTorrent, setSubtitlesSize } from '@/store/movies/movies.slice';
+import { setIsSubtitlesEnabled, setVttSubtitlesContent, setAvailableSubtitlesLanguages, setSubtitleLang, setSubtitleFilePath, setSubtitleDelay, setSubtitleRate, setSelectedMovie, setSelectedSubtitleFileId, setSelectedTorrent, setLanguageFiles, setExternalTorrent, setSubtitlesSize } from '@/store/movies/movies.slice';
 import { API_URL, PLAYER_CONTROLS_KEY_BINDS, SKIP_BACK_SECONDS, SKIP_FORWARD_SECONDS } from '@/utils/constants';
 import TopOverlay from './TopOverlay';
 import ShortcutActionDisplay from './ShortcutActionDisplay';
@@ -38,6 +38,8 @@ import { Movie } from '../MovieCard';
 import { findPosterForRelease, releaseTitle } from '@/utils/downloadPoster';
 import { selectSubtitlesSize } from '@/store/movies/movies.selectors';
 import { useAudioTranscode } from './useAudioTranscode';
+import { useSubtitleAutoSync } from './useSubtitleAutoSync';
+import SubtitleSyncToast from './SubtitleSyncToast';
 import { getPopcornGame, usePopcornGame, usePopcornWait } from '@/utils/popcornGame';
 import PlayWhileWaitingButton from '../popcorn/PlayWhileWaitingButton';
 
@@ -159,6 +161,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
     const isSubtitlesEnabled = useAppSelector(selectIsSubtitlesEnabled);
     const hasSubtitles = useAppSelector(selectSubtitleFilePath);
     const subtitleDelay = useAppSelector(selectSubtitleDelay);
+    const subtitleRate = useAppSelector(selectSubtitleRate);
     const subtitlesSize = useAppSelector(selectSubtitlesSize);
     const subtitleLangForPrefs = useAppSelector(selectSubtitleLang);
     const movie = useAppSelector(selectMovie);
@@ -195,7 +198,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         if (!videoRef.current) return;
 
         const currentTime = videoRef.current.currentTime;
-        const adjustedTime = currentTime + subtitleDelay;
+        const adjustedTime = currentTime * subtitleRate + subtitleDelay;
         // Several cues can be active at once (e.g. a sign and dialogue): show all of them.
         // The end is exclusive so back-to-back cues don't both show at the boundary.
         const activeTexts: string[] = [];
@@ -213,7 +216,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
             }
             return prev;
         });
-    }, [parsedSubtitles, subtitleDelay]);
+    }, [parsedSubtitles, subtitleDelay, subtitleRate]);
 
     // Subtitles follow the video frame by frame instead of the throttled timeupdate event
     // (up to ~250ms late, and silent while paused). The loop also picks the cues up right
@@ -246,7 +249,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         lang: activeSubtitleLang,
         fileId: activeSubtitleFileId,
         delay: subtitleDelay,
-    } : null, [activeSubtitlePath, activeSubtitleLang, activeSubtitleFileId, subtitleDelay]);
+        ...(subtitleRate !== 1 ? { rate: subtitleRate } : {}),
+    } : null, [activeSubtitlePath, activeSubtitleLang, activeSubtitleFileId, subtitleDelay, subtitleRate]);
     // What progress saves write as the subtitles, following what the user does:
     // - undefined: nothing picked in this playback, the saved subtitles are kept
     // - a file: picked (or restored), with its delay
@@ -411,9 +415,13 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
 
     useEffect(() => {
         window.addEventListener('mousemove', handleMouseMove);
+        // A click is activity too: clicking the skip buttons again and again with a still mouse
+        // must not let the controls hide under the pointer
+        window.addEventListener('pointerdown', handleMouseMove);
 
         return () => {
             window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('pointerdown', handleMouseMove);
             if (mouseMoveTimeoutRef.current) clearTimeout(mouseMoveTimeoutRef.current);
         }
     }, [handleMouseMove]);
@@ -646,6 +654,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
 
     // Audio the player can't decode (DTS, AC3...) is converted by the server, see useAudioTranscode
     const audioTranscode = useAudioTranscode(videoRef, playbackSrc, isReadyToPlay);
+    // Subtitles lined up with the dialogue: started from the subtitles panel, its result shows over the video
+    const subtitleAutoSync = useSubtitleAutoSync(videoRef, playbackSrc, parsedSubtitles);
     const [dismissedAudioNoticeFor, setDismissedAudioNoticeFor] = useState<string | null>(null);
     const showAudioNotice = audioTranscode.failed && dismissedAudioNoticeFor !== playbackSrc;
 
@@ -1002,6 +1012,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                     dispatch(setSelectedSubtitleFileId(saved.fileId || null));
                     dispatch(setSubtitleDelay(saved.delay ?? 0));
                     dispatch(setSubtitleFilePath(found));
+                    // After the file: picking a file starts it at its own speed
+                    dispatch(setSubtitleRate(saved.rate ?? 1));
                     dispatch(setIsSubtitlesEnabled(true));
                 } else {
                     setSubtitleNotice(
@@ -1079,10 +1091,21 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             videoDimensions={videoDimensions}
                         />
 
+                        {/* Notices over the video, one under the other. While the top bar shows they sit
+                            under it: it takes the clicks over its whole height (15% of the video's), above
+                            everything else, and would cover their buttons */}
+                        <div
+                            className='pointer-events-none absolute inset-x-0 z-40 flex flex-col items-center gap-2 px-[5%] transition-[top] duration-200'
+                            style={{
+                                top: controlsVisible
+                                    ? Math.max(64, Math.ceil(videoDimensions.height * 0.15) + 8)
+                                    : 24,
+                            }}
+                        >
                         {showAudioNotice && (
                             <div
                                 role='status'
-                                className='absolute top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 max-w-[90%] px-3 py-2 rounded-md bg-stone-900/95 border border-amber-500/60 text-sm text-white shadow-lg select-none'
+                                className='pointer-events-auto flex items-center gap-3 px-3 py-2 rounded-md bg-stone-900/95 border border-amber-500/60 text-sm text-white shadow-lg select-none'
                             >
                                 <span className='text-amber-300'>This video's audio can't be played, and converting it failed: it plays without sound.</span>
                                 <button
@@ -1099,7 +1122,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                         {subtitleNotice && (
                             <div
                                 role='status'
-                                className='absolute top-16 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 max-w-[90%] px-3 py-2 rounded-md bg-stone-900/95 border border-amber-500/60 text-sm text-white shadow-lg select-none'
+                                className='pointer-events-auto flex items-center gap-3 px-3 py-2 rounded-md bg-stone-900/95 border border-amber-500/60 text-sm text-white shadow-lg select-none'
                             >
                                 <span className='text-amber-300'>{subtitleNotice}</span>
                                 <button
@@ -1123,6 +1146,9 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                                 </button>
                             </div>
                         )}
+
+                        <SubtitleSyncToast autoSync={subtitleAutoSync} />
+                        </div>
 
                         {/* Buffering in the middle of the movie: after a few seconds, a game to pass the time */}
                         {isStalled && isVideoShown && !playbackError && (
@@ -1277,8 +1303,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                         <Controls
                             ref={videoRef as RefObject<HTMLVideoElement>}
                             onSubtitleRemoved={handleSubtitleRemoved}
-                            playbackSrc={playbackSrc}
-                            subtitleCues={parsedSubtitles}
+                            autoSync={subtitleAutoSync}
                             isPlaying={isPlaying}
                             setIsPlaying={setIsPlaying}
                             controlsVisible={controlsVisible}

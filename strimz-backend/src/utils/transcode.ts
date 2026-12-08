@@ -30,6 +30,8 @@ export type MediaProbe = {
     /** The file's first timestamp: usually 0, but some formats start later (e.g. MPEG-TS) */
     startTime: number;
     videoCodec: string | null;
+    /** The picture's frame rate (e.g. 23.976, 24, 25), when ffmpeg says it */
+    fps: number | null;
     audio: AudioStream[];
     /** The audio that plays by default, as an index into audio (null: no audio) */
     defaultAudio: number | null;
@@ -49,6 +51,7 @@ const parseDuration = (text: string) => {
 export const parseProbe = (text: string): MediaProbe => {
     const audio: AudioStream[] = [];
     let videoCodec: string | null = null;
+    let fps: number | null = null;
 
     for (const line of text.split(/\r?\n/)) {
         const match = line.match(/Stream #0:\d+(?:\[0x[0-9a-f]+\])?(?:\(([a-z]{2,3})\))?: (Video|Audio): ([a-z0-9_]+)/i);
@@ -56,7 +59,11 @@ export const parseProbe = (text: string): MediaProbe => {
         const [, language, kind, codec] = match;
         if (kind === 'Video') {
             // Cover art is stored as a video stream too: the first real one is the movie
-            if (!videoCodec && !/attached pic/.test(line)) videoCodec = codec.toLowerCase();
+            if (!videoCodec && !/attached pic/.test(line)) {
+                videoCodec = codec.toLowerCase();
+                const rate = Number(line.match(/, (\d+(?:\.\d+)?) fps/)?.[1]);
+                fps = rate > 0 ? rate : null;
+            }
             continue;
         }
         audio.push({
@@ -77,7 +84,7 @@ export const parseProbe = (text: string): MediaProbe => {
 
     const startTime = Number(text.match(/Duration: [^,]+, start: (-?\d+(?:\.\d+)?)/)?.[1] ?? 0);
 
-    return { duration: parseDuration(text), startTime, videoCodec, audio, defaultAudio, needsTranscode };
+    return { duration: parseDuration(text), startTime, videoCodec, fps, audio, defaultAudio, needsTranscode };
 };
 
 const probes = new Map<string, Promise<MediaProbe>>();

@@ -36,6 +36,8 @@ interface MoviesState {
   pendingMagnet: string;
   subtitlesSize: number;
   subtitleDelay: number;
+  /** Subtitles timed for another speed (frame rate): the subtitle time at movie time t is t * rate + delay */
+  subtitleRate: number;
   selectedTorrent: Torrent | null;
   vttSubtitlesContent: string | null;
   availableSubtitlesLanguages: string[];
@@ -67,6 +69,7 @@ const initialState: MoviesState = {
   pendingMagnet: '',
   subtitlesSize: DEFAULT_SUBTITLES_SIZE,
   subtitleDelay: 0,
+  subtitleRate: 1,
   selectedTorrent: null,
   vttSubtitlesContent: null,
   availableSubtitlesLanguages: [],
@@ -343,6 +346,8 @@ const moviesSlice = createSlice({
       state.watchList = action.payload;
     },
     setSubtitleFilePath: (state, action: PayloadAction<string | null>) => {
+      // The speed belongs to a file: another one starts at its own
+      if (action.payload !== state.subtitleFilePath) state.subtitleRate = 1;
       state.subtitleFilePath = action.payload;
     },
     setSubtitleLang: (state, action: PayloadAction<string | null>) => {
@@ -365,6 +370,9 @@ const moviesSlice = createSlice({
     },
     setSubtitleDelay(state, action: PayloadAction<number>) {
       state.subtitleDelay = action.payload;
+    },
+    setSubtitleRate(state, action: PayloadAction<number>) {
+      state.subtitleRate = action.payload;
     },
     setSelectedTorrent(state, action: PayloadAction<Torrent | null>) {
       state.selectedTorrent = action.payload;
@@ -484,6 +492,7 @@ export const {
   setPendingMagnet,
   setSubtitlesSize,
   setSubtitleDelay,
+  setSubtitleRate,
   setSelectedTorrent,
   setVttSubtitlesContent,
   setAvailableSubtitlesLanguages,
