@@ -103,6 +103,16 @@ export const saveDownloadInfo = (hash: string, info: Omit<CachedDownloadInfo, 'h
     localStorage.setItem(DOWNLOADS_CACHE_KEY, JSON.stringify(cache));
 };
 
+/** Remembers a download's IMDb code once it is found, for its poster and subtitles next time */
+export const rememberImdbCode = (hash: string, imdbCode: string) => {
+    if (!hash || !/^tt\d+$/.test(imdbCode)) return;
+    const cache = getDownloadsCache();
+    const info = cache[hash.toLowerCase()];
+    if (!info || info.imdbCode === imdbCode) return;
+    info.imdbCode = imdbCode;
+    localStorage.setItem(DOWNLOADS_CACHE_KEY, JSON.stringify(cache));
+};
+
 /** Remembers a download's folder (its torrent name), to find it on disk once the torrent is gone */
 export const rememberDownloadFolder = (hash: string, name: string): boolean => {
     if (!hash || !name) return false;

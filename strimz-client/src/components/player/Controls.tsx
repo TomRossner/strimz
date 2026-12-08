@@ -23,7 +23,11 @@ import { selectSettings } from '@/store/settings/settings.selectors';
 import { useSearchParams, useParams } from 'react-router-dom';
 import { searchMovies } from '@/services/movies';
 import { toOpenSubtitlesCode, getSubtitleMetadata, normalizeLanguageCode } from '@/utils/detectLanguage';
-import { getDownloadsCache, CachedDownloadInfo } from '@/utils/downloadsCache';
+import { getDownloadsCache, CachedDownloadInfo, rememberImdbCode } from '@/utils/downloadsCache';
+import { identifyRelease, MovieIdentity } from '@/utils/movieIdentity';
+import { releaseTitle } from '@/utils/downloadPoster';
+
+const normalizeTitle = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 import { extractMovieTitleAndYear } from '@/utils/extractMovieTitle';
 import { getPlayerPrefs, savePlayerPrefs } from '@/services/playerPrefs';
 
@@ -277,15 +281,64 @@ const Controls = ({
     // Don't fetch if subtitleLang, subtitleFilePath, or languages are already set
     const finalMovieForCache = movieDataForCache || selectedMovie;
     const languageFilesCount = Object.keys(languageFiles).length;
+
+    // Which movie's subtitles to offer (and how to name the file). A catalogue movie knows its IMDb
+    // code. Any other (a magnet link, a file) is identified: by the IMDb code the torrent came with
+    // or saved with the download, else from the title in its name, looked up on TMDB. Without
+    // this, such movies had no subtitles; and a movie left over from an earlier playback
+    // (selectedMovie) could lend them its own.
+    const downloadHash = searchParams.get('downloadHash');
+    const isEpisode = searchParams.get('kind') === 'episode';
+    const identityHash = (hash || downloadHash)?.toLowerCase() || null;
+    const routeMovie = movieFromStore || movieFromDownloads || (selectedMovie && slug && selectedMovie.slug === slug ? selectedMovie : null);
+    const externalImdb = externalTorrent?.imdbCode && identityHash && externalTorrent.hash.toLowerCase() === identityHash
+        ? externalTorrent.imdbCode
+        : undefined;
+    const knownImdb = externalImdb || (identityHash ? downloadsCache[identityHash]?.imdbCode ?? getDownloadsCache()[identityHash]?.imdbCode : undefined);
+    const needsIdentity = !routeMovie?.imdb_code && !isEpisode && !!title;
+    const identityKey = `${identityHash || ''}|${title}`;
+    const [identity, setIdentity] = useState<{ key: string; value: MovieIdentity | null } | null>(null);
+
+    useEffect(() => {
+        if (!needsIdentity) return;
+        let cancelled = false;
+        identifyRelease(title).then((found) => {
+            if (cancelled) return;
+            const parsed = releaseTitle(title);
+            // A known IMDb code wins: the lookup only adds its title and year when it is the same movie
+            const value: MovieIdentity | null = knownImdb
+                ? (found?.imdbCode === knownImdb ? found : { imdbCode: knownImdb, title: parsed.title || title, year: parsed.year })
+                : found;
+            if (value && identityHash) rememberImdbCode(identityHash, value.imdbCode);
+            setIdentity({ key: identityKey, value });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [needsIdentity, title, knownImdb, identityHash, identityKey]);
+
+    const subtitleMovie = useMemo<MovieIdentity | null>(() => {
+        if (routeMovie?.imdb_code) return { imdbCode: routeMovie.imdb_code, title: routeMovie.title, year: routeMovie.year };
+        if (!needsIdentity) return null;
+        const parsed = releaseTitle(title);
+        const resolved = identity?.key === identityKey ? identity : null;
+        if (resolved?.value) return resolved.value;
+        // Known code: its list can show before the lookup adds the year
+        if (knownImdb) return { imdbCode: knownImdb, title: parsed.title || title, year: parsed.year };
+        if (!resolved) return null;
+        // TMDB doesn't know it: a movie found by title in the catalogue, if it is this one
+        const fallback = finalMovieForCache;
+        return fallback?.imdb_code && normalizeTitle(fallback.title) === normalizeTitle(parsed.title || title)
+            ? { imdbCode: fallback.imdb_code, title: fallback.title, year: fallback.year }
+            : null;
+    }, [routeMovie?.imdb_code, routeMovie?.title, routeMovie?.year, needsIdentity, title, identity, identityKey, knownImdb, finalMovieForCache]);
     
     useEffect(() => {
         // Wait for movie data to be available (especially important when playing from disk)
         // Prefer the movie resolved from the route (slug / downloads cache): selectedMovie can be a
         // leftover from a previous playback, and using it would list (and download) its subtitles.
         // For external torrents, use imdbCode from externalTorrent
-        const movieToUse = movieDataForCache || selectedMovie;
-        const imdbCode = externalTorrent?.imdbCode || movieToUse?.imdb_code;
-        const year = movieToUse?.year;
+        const imdbCode = subtitleMovie?.imdbCode;
         
         // Check if languages are already loaded
         const hasExistingLanguages = availableSubsLanguages.length > 0 || Object.keys(languageFiles).length > 0;
@@ -359,7 +412,7 @@ const Controls = ({
         // subtitleLang, and subtitleFilePath from dependencies to prevent re-fetching when player mounts.
         // We only want to fetch when the movie changes (imdb_code/year changes), not when subtitle state changes.
         // The language counts are included so the list is fetched again after it was cleared for a movie change.
-    }, [selectedMovie?.imdb_code, selectedMovie?.year, movieDataForCache?.imdb_code, movieDataForCache?.year, externalTorrent?.imdbCode, availableSubsLanguages.length, languageFilesCount, dispatch]);
+    }, [subtitleMovie?.imdbCode, availableSubsLanguages.length, languageFilesCount, dispatch]);
 
     // Try to fetch movie data from downloads cache when hash is available, or search by title for file-only playback
     useEffect(() => {
@@ -480,7 +533,7 @@ const Controls = ({
                         }
                         
                         // Fallback to first result if no match found
-                        const selectedMovie = exactMatch || movies[0];
+                        const selectedMovie = exactMatch;
                         
                         if (selectedMovie) {
                             const movieData = {
@@ -541,11 +594,12 @@ const Controls = ({
         const requestId = ++subtitleRequestRef.current;
         const isLatestRequest = () => isMountedRef.current && subtitleRequestRef.current === requestId;
         
-        // Get movie data - try multiple sources
+        // The movie identified for subtitles; else look one up from the catalogue as before
+        let target: MovieIdentity | null = subtitleMovie;
         let movie = finalMovieForCache;
         
         // If we don't have movie data, try to get it
-        if (!movie?.imdb_code) {
+        if (!target && !movie?.imdb_code) {
             // Try from store using slug
             if (slug) {
                 const movieFromStore = moviesMap.get(slug);
@@ -632,7 +686,7 @@ const Controls = ({
                             }
                             
                             // Fallback to first result if no match found
-                            const selectedMovie = exactMatch || movies[0];
+                            const selectedMovie = exactMatch;
                             
                             if (selectedMovie) {
                                 movie = {
@@ -665,11 +719,13 @@ const Controls = ({
                 }
             }
             
-            // If still no movie data, can't proceed
-            if (!movie?.imdb_code || !movie.year) {
-                console.warn('Movie data not available for subtitle selection');
-                return;
-            }
+        }
+        if (!target && movie?.imdb_code && movie.year) {
+            target = { imdbCode: movie.imdb_code, title: movie.title, year: movie.year };
+        }
+        if (!target) {
+            console.warn('Movie data not available for subtitle selection');
+            return;
         }
         
         // A newer selection (or closing the player) during the movie lookup cancels this one
@@ -693,9 +749,10 @@ const Controls = ({
                 const openSubtitlesLangCode = toOpenSubtitlesCode(langId);
                 const { data: downloadedPath } = await downloadSubtitleFromApi(
                     fileId,
-                    movie.imdb_code,
-                    movie.title,
-                    movie.year.toString(),
+                    target.imdbCode,
+                    target.title,
+                    // Only names the file: a movie whose year isn't known still gets one
+                    target.year ? String(target.year) : 'unknown',
                     openSubtitlesLangCode,
                     settings.downloadsFolderPath,
                     settings.subtitlesFolderPath
@@ -741,7 +798,7 @@ const Controls = ({
     const prevMovieImdbRef = useRef<string | null>(null);
     const hasInitializedRef = useRef<boolean>(false);
     // Prefer the movie resolved from the route, then fall back to selectedMovie
-    const currentMovieImdb = externalTorrent?.imdbCode || finalMovieForCache?.imdb_code || selectedMovie?.imdb_code || null;
+    const currentMovieImdb = subtitleMovie?.imdbCode || null;
     currentImdbRef.current = currentMovieImdb;
 
     // Clear subtitle state only when movie actually changes (different imdb_code)

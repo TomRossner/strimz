@@ -787,10 +787,10 @@ const toPosterResult = (movie: TmdbMovie, imdbCode?: string): PosterResult | nul
 );
 
 /** The search result that is this movie: same title (or original title), and the same year when it is known */
-const pickSearchResult = (results: TmdbMovie[], title: string, year?: number) => {
+const pickSearchResult = (results: TmdbMovie[], title: string, year?: number, requirePoster = true) => {
     const wanted = normalizeTitle(title);
-    const withPoster = results.filter((movie) => movie.poster_path);
-    const sameTitle = withPoster.filter((movie) => (
+    const candidates = requirePoster ? results.filter((movie) => movie.poster_path) : results;
+    const sameTitle = candidates.filter((movie) => (
         normalizeTitle(movie.title || '') === wanted || normalizeTitle(movie.original_title || '') === wanted
     ));
     if (year) {
@@ -859,5 +859,67 @@ export const getPoster = async (req: Request, res: Response): Promise<Response |
         // Not remembered: TMDB may just be unreachable for now
         console.error("TMDB poster error:", error instanceof Error ? error.message : error);
         return res.status(502).json({ error: "Poster lookup failed" });
+    }
+};
+
+type MovieIdentity = { imdbCode: string; title: string; year?: number; poster?: string };
+
+const identityCache = new Map<string, MovieIdentity | null>();
+
+/**
+ * GET /api/movies/identify?title=Neuilly sa mère&year=2009
+ * Which movie a title (and year) is, from TMDB: { imdbCode, title, year, poster? }, or 404.
+ * For movies that aren't in the catalogue (a magnet link, a file): the IMDb code finds their
+ * subtitles, and the title and year name the subtitle file.
+ */
+export const identifyMovie = async (req: Request, res: Response): Promise<Response | void> => {
+    if (!TMDB_BASE || !TMDB_READ_ACCESS_TOKEN) {
+        return res.status(503).json({ error: "TMDB service not configured" });
+    }
+
+    const title = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 200) : '';
+    const yearParam = Number(req.query.year);
+    const year = Number.isInteger(yearParam) && yearParam > 1870 && yearParam < 2100 ? yearParam : undefined;
+    if (title.length < 2) return res.status(400).json({ error: "A title is required" });
+
+    const key = `${normalizeTitle(title)}|${year ?? ''}`;
+    if (identityCache.has(key)) {
+        const cached = identityCache.get(key);
+        return cached ? res.status(200).json(cached) : res.status(404).json({ error: "Movie not found" });
+    }
+
+    try {
+        const search = (withYear?: number) => tmdbGet<{ results?: TmdbMovie[] }>('/search/movie', {
+            query: title,
+            year: withYear,
+            include_adult: 'false',
+            language: 'en-US',
+        });
+        let { data } = await search(year);
+        let movie = pickSearchResult(data.results ?? [], title, year, false);
+        if (!movie && year) {
+            ({ data } = await search());
+            movie = pickSearchResult(data.results ?? [], title, year, false);
+        }
+
+        let identity: MovieIdentity | null = null;
+        if (movie) {
+            const { data: ids } = await tmdbGet<{ imdb_id?: string | null }>(`/movie/${movie.id}/external_ids`);
+            if (ids.imdb_id && /^tt\d+$/.test(ids.imdb_id)) {
+                identity = {
+                    imdbCode: ids.imdb_id,
+                    title: movie.title || movie.original_title || title,
+                    year: yearOf(movie),
+                    poster: movie.poster_path ? `${TMDB_POSTER_BASE}${movie.poster_path}` : undefined,
+                };
+            }
+        }
+
+        identityCache.set(key, identity);
+        return identity ? res.status(200).json(identity) : res.status(404).json({ error: "Movie not found" });
+    } catch (error) {
+        // Not remembered: TMDB may just be unreachable for now
+        console.error("TMDB identify error:", error instanceof Error ? error.message : error);
+        return res.status(502).json({ error: "Movie lookup failed" });
     }
 };
