@@ -196,6 +196,22 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
 
     const [diskSpace, setDiskSpace] = useState<DiskSpaceInfo | null>(null);
     const [suggestions, setSuggestions] = useState<Movie[]>([]);
+    // While the suggestions scroll, the cards take no hover: each card passing under the pointer
+    // would grow and shrink back, and the grid would flicker against the scroll
+    const suggestionsGridRef = useRef<HTMLDivElement>(null);
+    const scrollEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const handleSuggestionsScroll = () => {
+        const grid = suggestionsGridRef.current;
+        if (!grid) return;
+        grid.style.pointerEvents = 'none';
+        if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current);
+        scrollEndTimerRef.current = setTimeout(() => {
+            grid.style.pointerEvents = '';
+        }, 150);
+    };
+    useEffect(() => () => {
+        if (scrollEndTimerRef.current) clearTimeout(scrollEndTimerRef.current);
+    }, []);
     const [isLoadingSuggestions, setIsLoadingSuggestions] = useState<boolean>(false);
 
     // Check if this movie has already been downloaded (completed)
@@ -872,11 +888,11 @@ const MovieInfoPanel = ({movie, close, isLoadingSubtitles = false}: MovieInfoPan
         )}
 
         {activeTab === 'suggestions' && (
-            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 bg-gradient-to-t from-stone-950 from-30% md:from-40%">
+            <div onScroll={handleSuggestionsScroll} className="flex-1 min-h-0 overflow-y-auto px-3 py-3 bg-gradient-to-t from-stone-950 from-30% md:from-40%">
                 {isLoadingSuggestions ? (
                     <p className="text-stone-400 text-center mt-8">Loading suggestions...</p>
                 ) : suggestions.length > 0 ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                    <div ref={suggestionsGridRef} className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                         {suggestions.slice(0, 12).map((suggestion) => (
                             <div key={suggestion.id} className="w-full [&>button]:min-w-0 [&>button]:max-w-none [&>button]:w-full [&>button]:hover:scale-[1.02]">
                                 <MovieCard
