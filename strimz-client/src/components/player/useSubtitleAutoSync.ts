@@ -11,12 +11,19 @@ export type AutoSyncState =
     | { status: 'syncing' }
     | { status: 'done' | 'failed'; message: string };
 
-/** A line nobody says: a sound or music description ("[door slams]", "♪ ... ♪"), in SDH subtitles */
+/**
+ * A line nobody says: a sound or music description ("[door slams]", "♪ ... ♪"), in SDH subtitles.
+ * Any language: right-to-left files stored in visual order (Hebrew, Arabic) have the brackets
+ * the other way round ("]דלת נטרקת[").
+ */
 const isSpoken = (text: string) => {
     const plain = text.replace(/<[^>]+>/g, '').replace(/\{[^}]*\}/g, '').trim();
     if (!plain || /^[\s♪♫#*~-]+$/.test(plain)) return false;
     if (/^♪[\s\S]*♪$/.test(plain)) return false;
-    const withoutDescriptions = plain.replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/^[A-Z][A-Z .'-]+:/gm, '').trim();
+    const withoutDescriptions = plain
+        .replace(/\[[^\]]*\]|\([^)]*\)|\][^[]*\[|\)[^(]*\(/g, '')
+        .replace(/^[A-Z][A-Z .'-]+:/gm, '')
+        .trim();
     return /[\p{L}\p{N}]/u.test(withoutDescriptions);
 };
 

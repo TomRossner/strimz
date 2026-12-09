@@ -339,8 +339,18 @@ const RATE_SNAP = 0.0009;
 export const DRIFT_CHECK_TRUST = { maxHalfDisagreement: 1, minFit: 0.1 };
 
 /**
+ * How much better than the plain timing (no speed change) another speed must fit to be taken. A
+ * speed change is the bolder answer: over a 10 minute stretch, stretching the cues by 4% and
+ * sliding them can line up a few lines by chance. Where the plain timing fits as well, it is the
+ * right one and the stretch just isn't conclusive (a song or titles with no speech in one half).
+ */
+const MIN_SPEED_GAIN = 0.05;
+
+/**
  * Like findDelay, also trying subtitles timed for a PAL release: the best trusted timing. For a
- * speed r, the cues' times divided by r are at this release's speed, off by delay / r.
+ * speed r, the cues' times divided by r are at this release's speed, off by delay / r. Another
+ * speed is only taken when it fits clearly better than the plain timing (see MIN_SPEED_GAIN);
+ * the caller confirms it on another stretch.
  */
 export const findTiming = (
     speech: ArrayLike<number>,
@@ -356,10 +366,28 @@ export const findTiming = (
     for (const rate of fastRates) {
         const scaled = cues.map((cue) => ({ start: cue.start / rate, end: cue.end / rate }));
         const result = findDelay(speech, windowStart, scaled, maxShift);
-        if (!result.isConfident || (best.isConfident && result.confidence <= best.confidence)) continue;
+        if (!result.isConfident || result.confidence < atSpeed.confidence + MIN_SPEED_GAIN) continue;
+        if (best.isConfident && result.confidence <= best.confidence) continue;
         best = { ...result, rate, delay: Math.round(result.delay * rate * 1000) / 1000 };
     }
     return best;
+};
+
+/**
+ * Whether a timing found on one stretch also fits the speech heard on another: the cues, put at
+ * this release's speed with that timing, should need (almost) no further shift there. Searched
+ * only a few seconds around it, so a chance match far away can't pass for it.
+ */
+export const confirmsTiming = (
+    speech: ArrayLike<number>,
+    windowStart: number,
+    cues: SyncCue[],
+    timing: { delay: number; rate: number },
+    { maxShift = 5, tolerance = 1 } = {},
+) => {
+    const atSpeed = cues.map((cue) => ({ start: (cue.start - timing.delay) / timing.rate, end: (cue.end - timing.delay) / timing.rate }));
+    const near = findDelay(speech, windowStart, atSpeed, maxShift, DRIFT_CHECK_TRUST);
+    return { ...near, isConfirmed: near.isConfident && Math.abs(near.delay) <= tolerance };
 };
 
 /**

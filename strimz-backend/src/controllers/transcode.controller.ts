@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { findStreamStart, isTranscodeAvailable, probeMedia, startTranscode } from '../utils/transcode.js';
-import { channelLayoutOf, detectSpeech, DRIFT_CHECK_TRUST, findDelay, findTiming, rateFromTwoStretches, speedsFor, SyncResult } from '../utils/subsync.js';
+import { channelLayoutOf, confirmsTiming, detectSpeech, DRIFT_CHECK_TRUST, findDelay, findTiming, rateFromTwoStretches, speedsFor, SyncResult } from '../utils/subsync.js';
 
 /**
  * The video to read must be one this server streams (a torrent or a downloaded file), never
@@ -191,6 +191,28 @@ export const syncSubtitles = async (req: Request, res: Response) => {
     const cuesNear = (start: number) => cues.filter((cue) => cue.end > start * 0.95 - SYNC_MAX_SHIFT_SECONDS
         && cue.start < (start + length) * 1.05 + SYNC_MAX_SHIFT_SECONDS);
 
+    /**
+     * Whether a speed change found on the stretch at `start` also fits a stretch elsewhere (half
+     * an hour away if the movie is long enough, else the next one): true or false, or null when
+     * there is no other stretch with enough lines to tell.
+     */
+    const confirmSpeedChange = async (start: number, timing: SyncResult): Promise<boolean | null> => {
+        const others = [start - SYNC_DRIFT_DISTANCE_SECONDS, start + SYNC_DRIFT_DISTANCE_SECONDS, start + length, start - length]
+            .filter((other) => other >= 0 && other <= latestStart && cuesNear(other).length >= 15);
+        const other = others[0];
+        if (other === undefined) return null;
+        try {
+            const speech = await detectSpeech(stream.src, other, length, audio, layout);
+            if (speech.length < 60 * 100) return null;
+            const check = confirmsTiming(speech, other, cuesNear(other), timing);
+            console.log(`[subsync] speed check ${other.toFixed(0)}s: ${check.isConfirmed ? 'confirmed' : 'rejected'} (off by ${check.delay}s, fit ${check.confidence})`);
+            return check.isConfirmed;
+        } catch (error) {
+            console.warn('[subsync] Speed check failed:', error);
+            return null;
+        }
+    };
+
     let lastResult: SyncResult | null = null;
     let lastError = 'Too few subtitle lines around here';
     try {
@@ -209,6 +231,18 @@ export const syncSubtitles = async (req: Request, res: Response) => {
 
             const result = findTiming(speech, start, nearby, SYNC_MAX_SHIFT_SECONDS, speeds.fast);
             console.log(`[subsync] ${layout} ${start.toFixed(0)}s+${length}s: delay ${result.delay}s, rate ${result.rate}, fit ${result.confidence}, halves ${result.halves.join(' / ')}`);
+            if (result.isConfident && result.rate !== 1) {
+                // Subtitles timed for another speed drift by seconds a minute: that timing must
+                // fit another part of the movie too, or it was a chance match on this stretch
+                const confirmed = await confirmSpeedChange(start, result);
+                if (isGone) return;
+                if (confirmed === false) {
+                    tried.push({ start, result: { ...result, isConfident: false } });
+                    lastResult = { ...result, isConfident: false };
+                    lastError = 'No delay clearly fits';
+                    continue;
+                }
+            }
             if (result.isConfident) {
                 found = { start, result };
                 break;
