@@ -1,3 +1,5 @@
+For files that do not apply to the app, skip these instructions.
+
 For every commit on the main branch, you need to do the following:
 
 - commit changes and push them, you can create separate commits if changes address different parts/features of the app.
