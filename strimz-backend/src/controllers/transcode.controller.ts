@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { findStreamStart, isTranscodeAvailable, probeMedia, startTranscode } from '../utils/transcode.js';
 import { channelLayoutOf, confirmsTiming, detectSpeech, DRIFT_CHECK_TRUST, findDelay, findTiming, rateFromTwoStretches, speedsFor, SyncResult } from '../utils/subsync.js';
+import { videoOnDisk } from './stream.controller.js';
 
 /**
  * The video to read must be one this server streams (a torrent or a downloaded file), never
@@ -140,6 +141,15 @@ const SYNC_DRIFT_SEARCH_SECONDS = 5;
 /** Two stretches whose delays are this close (and that each fit this well) confirm each other */
 const SYNC_AGREE_SECONDS = 1.5;
 const SYNC_AGREE_MIN_FIT = 0.15;
+/**
+ * Where a time is in the file is estimated from the average bitrate; busy scenes take more bytes
+ * than quiet ones, so a stretch counts as downloaded only with this much more around it (a share
+ * of the movie, and at least a minute).
+ */
+const SYNC_BYTE_MARGIN_SHARE = 0.03;
+const SYNC_BYTE_MARGIN_MIN_SECONDS = 60;
+/** How far back the stretch moves, at most, to stay in what the torrent has */
+const SYNC_SLIDE_STEP_SECONDS = 30;
 
 /**
  * POST /api/stream/subsync { src, at, cues: [[start, end], ...] }: { delay, rate, confidence } to
@@ -172,11 +182,34 @@ export const syncSubtitles = async (req: Request, res: Response) => {
     const latestStart = probe.duration > 0 ? probe.duration - length : Infinity;
     const at = Math.max(0, Number(req.body?.at) || 0);
 
-    // The stretch listened to ends a minute and a half after where the user is (what a torrent
-    // has, mostly). When it isn't conclusive, the one before it and the one after it are tried.
-    const firstStart = Math.max(0, Math.min(at + 90 - length, latestStart));
+    // A torrent's movie is read from its file on disk: through the torrent's stream, ten minutes
+    // of a 4K movie (half a gigabyte) took two minutes, and a part not downloaded yet made it
+    // wait for those pieces until it timed out. Only stretches the torrent has are read.
+    const disk = videoOnDisk(stream.src);
+    const source = disk?.path ?? stream.src;
+    const isDownloaded = (start: number, seconds = length) => {
+        if (!disk) return true;
+        if (!(probe.duration > 0)) return disk.has(0, disk.length - 1);
+        const bytesPerSecond = disk.length / probe.duration;
+        const margin = Math.max(SYNC_BYTE_MARGIN_MIN_SECONDS, probe.duration * SYNC_BYTE_MARGIN_SHARE);
+        // The file's start too: its header says how to read the rest
+        return disk.has(0, 1024 * 1024)
+            && disk.has((start - margin) * bytesPerSecond, (start + seconds + margin) * bytesPerSecond);
+    };
+
+    // The stretch listened to ends a minute and a half after where the user is, or earlier if the
+    // torrent doesn't have that yet. When it isn't conclusive, the one before it and the one after
+    // it are tried.
+    let firstStart = Math.max(0, Math.min(at + 90 - length, latestStart));
+    for (let earlier = firstStart; earlier >= Math.max(0, firstStart - length); earlier -= SYNC_SLIDE_STEP_SECONDS) {
+        if (isDownloaded(earlier)) {
+            firstStart = earlier;
+            break;
+        }
+    }
     const starts = [firstStart, firstStart - length, firstStart + length]
-        .filter((start, i) => i === 0 || (start >= 0 && start <= latestStart));
+        .filter((start, i) => (i === 0 || (start >= 0 && start <= latestStart)) && isDownloaded(start));
+    if (disk) console.log(`[subsync] reading from disk; stretches downloaded: ${starts.map((start) => start.toFixed(0)).join(', ') || 'none'}`);
     // The speeds subtitles can run at against this movie's frame rate
     const speeds = speedsFor(probe.fps);
 
@@ -198,11 +231,11 @@ export const syncSubtitles = async (req: Request, res: Response) => {
      */
     const confirmSpeedChange = async (start: number, timing: SyncResult): Promise<boolean | null> => {
         const others = [start - SYNC_DRIFT_DISTANCE_SECONDS, start + SYNC_DRIFT_DISTANCE_SECONDS, start + length, start - length]
-            .filter((other) => other >= 0 && other <= latestStart && cuesNear(other).length >= 15);
+            .filter((other) => other >= 0 && other <= latestStart && cuesNear(other).length >= 15 && isDownloaded(other));
         const other = others[0];
         if (other === undefined) return null;
         try {
-            const speech = await detectSpeech(stream.src, other, length, audio, layout);
+            const speech = await detectSpeech(source, other, length, audio, layout);
             if (speech.length < 60 * 100) return null;
             const check = confirmsTiming(speech, other, cuesNear(other), timing);
             console.log(`[subsync] speed check ${other.toFixed(0)}s: ${check.isConfirmed ? 'confirmed' : 'rejected'} (off by ${check.delay}s, fit ${check.confidence})`);
@@ -214,7 +247,8 @@ export const syncSubtitles = async (req: Request, res: Response) => {
     };
 
     let lastResult: SyncResult | null = null;
-    let lastError = 'Too few subtitle lines around here';
+    // Nothing near the user downloaded yet: said right away, instead of waiting for it
+    let lastError = starts.length ? 'Too few subtitle lines around here' : 'Not enough of the movie could be heard yet';
     try {
         let found: { start: number; result: SyncResult } | null = null;
         const tried: { start: number; result: SyncResult }[] = [];
@@ -222,7 +256,15 @@ export const syncSubtitles = async (req: Request, res: Response) => {
             const nearby = cuesNear(start);
             if (nearby.length < 15) continue;
 
-            const speech = await detectSpeech(stream.src, start, length, audio, layout);
+            let speech: Uint8Array;
+            try {
+                speech = await detectSpeech(source, start, length, audio, layout);
+            } catch (error) {
+                // One stretch that can't be read (a hole the estimate missed) leaves the others
+                console.warn(`[subsync] Couldn't read ${start.toFixed(0)}s+${length}s:`, error);
+                lastError = 'Not enough of the movie could be heard yet';
+                continue;
+            }
             if (isGone) return;
             if (speech.length < 60 * 100) {
                 lastError = 'Not enough of the movie could be heard yet';
@@ -271,14 +313,14 @@ export const syncSubtitles = async (req: Request, res: Response) => {
         const { start, result } = found;
         if (result.rate === 1) {
             const candidates = [start - SYNC_DRIFT_DISTANCE_SECONDS, start + SYNC_DRIFT_DISTANCE_SECONDS]
-                .filter((otherStart) => otherStart >= 0 && otherStart <= latestStart);
+                .filter((otherStart) => otherStart >= 0 && otherStart <= latestStart && isDownloaded(otherStart));
             for (const otherStart of candidates) {
                 // Only near the delay found here: drift moves it by seconds at most, and a narrow
                 // search leaves no room for a chance match minutes away
                 const otherCues = cuesNear(otherStart).map((cue) => ({ start: cue.start - result.delay, end: cue.end - result.delay }));
                 if (otherCues.length < 15) continue;
                 try {
-                    const speech = await detectSpeech(stream.src, otherStart, length, audio, layout);
+                    const speech = await detectSpeech(source, otherStart, length, audio, layout);
                     if (isGone) return;
                     const near = findDelay(speech, otherStart, otherCues, SYNC_DRIFT_SEARCH_SECONDS, DRIFT_CHECK_TRUST);
                     const otherDelay = near.delay + result.delay;

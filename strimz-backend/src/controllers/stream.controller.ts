@@ -1663,6 +1663,64 @@ const getVideoFile = (torrent: WebTorrent.Torrent, preferredName?: string) => {
     return videos[0];
 };
 
+/** What WebTorrent has at runtime but its types leave out: which pieces are in, where a file starts */
+type TorrentPieces = { bitfield?: { get: (index: number) => boolean } };
+type FileOffset = { offset?: number };
+
+export type VideoOnDisk = {
+    /** The file, for ffmpeg to read directly */
+    path: string;
+    /** Its size in bytes */
+    length: number;
+    /** Whether the torrent has every byte from `start` to `end` (a partly downloaded file has holes) */
+    has: (start: number, end: number) => boolean;
+};
+
+/**
+ * The movie a torrent stream address plays, as the file on disk. Reading minutes of it goes many
+ * times faster from disk than through the torrent's stream, and never waits for pieces that aren't
+ * in yet: `has` says which parts can be read. Null for other addresses (a file played from disk
+ * already reads straight from it) and when the torrent or its file isn't there.
+ */
+export const videoOnDisk = (src: string): VideoOnDisk | null => {
+    let url: URL;
+    try {
+        url = new URL(src);
+    } catch {
+        return null;
+    }
+    const hash = url.searchParams.get('hash')?.toLowerCase();
+    if (!hash || url.pathname.startsWith('/api/stream/file')) return null;
+
+    const torrent = activeTorrents.get(hash);
+    if (!torrent?.path) return null;
+    const videoFile = getVideoFile(torrent, url.searchParams.get('file') ?? undefined);
+    if (!videoFile) return null;
+
+    const filePath = path.join(torrent.path, videoFile.path);
+    if (!fs.existsSync(filePath)) return null;
+
+    const pieces = (torrent as unknown as TorrentPieces).bitfield;
+    const offset = (videoFile as unknown as FileOffset).offset;
+    const pieceLength = torrent.pieceLength;
+
+    return {
+        path: filePath,
+        length: videoFile.length,
+        has: (start, end) => {
+            if (torrent.done) return true;
+            if (!pieces || typeof offset !== 'number' || !(pieceLength > 0)) return false;
+            const from = Math.max(0, Math.floor(start));
+            const to = Math.min(videoFile.length - 1, Math.ceil(end));
+            if (to < from) return false;
+            for (let piece = Math.floor((offset + from) / pieceLength); piece <= Math.floor((offset + to) / pieceLength); piece++) {
+                if (!pieces.get(piece)) return false;
+            }
+            return true;
+        },
+    };
+};
+
 export const getTorrentMedia = (req: Request, res: Response) => {
     const hash = req.params.hash?.toString().toLowerCase();
     if (!hash) return res.status(400).json({ error: "hash is required" });

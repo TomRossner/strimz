@@ -65,7 +65,7 @@ export const channelLayoutOf = (name: string | null | undefined): ChannelLayout 
 
 /**
  * The audio from `start` for `duration` seconds as 10ms frames, each 1 where someone seems to be
- * talking. Reads the movie through this server's own stream (a torrent waits for its pieces).
+ * talking. `src` is this server's own stream (a torrent's waits for its pieces) or the file on disk.
  */
 export const detectSpeech = (src: string, start: number, duration: number, audio: number, layout: ChannelLayout): Promise<Uint8Array> =>
     new Promise((resolve, reject) => {
@@ -79,7 +79,8 @@ export const detectSpeech = (src: string, start: number, duration: number, audio
 
         const ffmpeg = spawn(ffmpegPath, [
             '-hide_banner', '-nostdin', '-loglevel', 'error',
-            '-protocol_whitelist', 'http,tcp',
+            // Only what the source needs: the server's address, or a file
+            '-protocol_whitelist', /^https?:/i.test(src) ? 'http,tcp' : 'file',
             ...(start > 0 ? ['-ss', start.toFixed(3)] : []),
             '-i', src,
             '-t', duration.toFixed(3),
