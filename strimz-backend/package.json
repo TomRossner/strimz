@@ -44,6 +44,9 @@
   },
   "allowScripts": {
     "ffmpeg-static": true,
-    "node-datachannel": true
+    "node-datachannel": true,
+    "bufferutil": true,
+    "utf-8-validate": true,
+    "utp-native": true
   }
 }
