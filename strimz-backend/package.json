@@ -43,6 +43,7 @@
     "typescript": "^5.4.5"
   },
   "allowScripts": {
-    "ffmpeg-static": true
+    "ffmpeg-static": true,
+    "node-datachannel": true
   }
 }
