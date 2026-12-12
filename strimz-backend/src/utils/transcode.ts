@@ -26,10 +26,15 @@ export type AudioStream = {
 };
 
 export type MediaProbe = {
+    /** ffmpeg's names for the file's format ("matroska,webm", "mov,mp4,m4a,3gp,3g2,mj2"...) */
+    container: string | null;
     duration: number;
     /** The file's first timestamp: usually 0, but some formats start later (e.g. MPEG-TS) */
     startTime: number;
     videoCodec: string | null;
+    /** The picture's size in pixels, when ffmpeg says it */
+    width: number | null;
+    height: number | null;
     /** The picture's frame rate (e.g. 23.976, 24, 25), when ffmpeg says it */
     fps: number | null;
     audio: AudioStream[];
@@ -52,6 +57,8 @@ export const parseProbe = (text: string): MediaProbe => {
     const audio: AudioStream[] = [];
     let videoCodec: string | null = null;
     let fps: number | null = null;
+    let width: number | null = null;
+    let height: number | null = null;
 
     for (const line of text.split(/\r?\n/)) {
         const match = line.match(/Stream #0:\d+(?:\[0x[0-9a-f]+\])?(?:\(([a-z]{2,3})\))?: (Video|Audio): ([a-z0-9_]+)/i);
@@ -63,6 +70,12 @@ export const parseProbe = (text: string): MediaProbe => {
                 videoCodec = codec.toLowerCase();
                 const rate = Number(line.match(/, (\d+(?:\.\d+)?) fps/)?.[1]);
                 fps = rate > 0 ? rate : null;
+                // ", 3840x1600 [SAR 1:1 DAR 12:5],": the first WIDTHxHEIGHT after the codec
+                const size = line.match(/, (\d{2,5})x(\d{2,5})\b/);
+                if (size) {
+                    width = Number(size[1]);
+                    height = Number(size[2]);
+                }
             }
             continue;
         }
@@ -84,7 +97,9 @@ export const parseProbe = (text: string): MediaProbe => {
 
     const startTime = Number(text.match(/Duration: [^,]+, start: (-?\d+(?:\.\d+)?)/)?.[1] ?? 0);
 
-    return { duration: parseDuration(text), startTime, videoCodec, fps, audio, defaultAudio, needsTranscode };
+    const container = text.match(/Input #0, (.+?), from /)?.[1] ?? null;
+
+    return { container, duration: parseDuration(text), startTime, videoCodec, width, height, fps, audio, defaultAudio, needsTranscode };
 };
 
 const probes = new Map<string, Promise<MediaProbe>>();

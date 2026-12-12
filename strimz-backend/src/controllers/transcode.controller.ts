@@ -2,30 +2,7 @@ import { Request, Response } from 'express';
 import { findStreamStart, isTranscodeAvailable, probeMedia, startTranscode } from '../utils/transcode.js';
 import { channelLayoutOf, detectSpeech, speedsFor, syncTiming } from '../utils/subsync.js';
 import { videoOnDisk } from './stream.controller.js';
-
-/**
- * The video to read must be one this server streams (a torrent or a downloaded file), never
- * another address or a file path: ffmpeg would read whatever it is given.
- * Returns the address for ffmpeg, and a key that stays the same between sessions.
- */
-const ownStreamUrl = (value: unknown) => {
-    if (typeof value !== 'string' || !value) return null;
-    let url: URL;
-    try {
-        url = new URL(value);
-    } catch {
-        return null;
-    }
-    const port = String(process.env.PORT || 3003);
-    if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || url.port !== port) return null;
-    if (!url.pathname.startsWith('/api/stream/')) return null;
-    if (/^\/api\/stream\/(transcode|probe)\b/.test(url.pathname)) return null;
-
-    url.hostname = '127.0.0.1';
-    const key = new URL(url);
-    key.searchParams.delete('sid');
-    return { src: url.toString(), key: key.toString() };
-};
+import { ownStreamUrl } from '../utils/ownStream.js';
 
 /** GET /api/stream/probe?src=<stream url>: the video's length and audio, and whether it needs converting */
 export const probeStream = async (req: Request, res: Response) => {

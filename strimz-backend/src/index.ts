@@ -28,6 +28,7 @@ import clientRouter from './routes/client.routes.js';
 import torrentsRouter from './routes/torrents.routes.js';
 import suggestionsRouter from './routes/suggestions.routes.js';
 import reportRouter from './routes/report.routes.js';
+import castRouter from './routes/cast.routes.js';
 import { warmHomeRails } from './controllers/movies.controller.js';
 
 const app = express();
@@ -76,6 +77,7 @@ app.use('/api/client', clientRouter);
 app.use('/api/torrents', torrentsRouter);
 app.use('/api/suggestions', suggestionsRouter);
 app.use('/api/reports', reportRouter);
+app.use('/api/cast', castRouter);
 
 const validateEnvVars = (): void => {
     console.log(`Loading environment from: ${envPath}`);

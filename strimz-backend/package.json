@@ -14,6 +14,7 @@
   "license": "ISC",
   "dependencies": {
     "axios": "^1.7.2",
+    "castv2-client": "^1.2.0",
     "cors": "^2.8.5",
     "dictionary-en": "^4.0.0",
     "dotenv": "^16.5.0",
@@ -23,6 +24,7 @@
     "mongodb": "^6.8.0",
     "mongoose": "^7.8.0",
     "morgan": "^1.10.0",
+    "multicast-dns": "^7.2.5",
     "nodemailer": "^6.10.0",
     "nspell": "^2.1.5",
     "socket.io": "^4.7.5",
@@ -34,6 +36,7 @@
     "@types/dotenv": "^6.1.1",
     "@types/express": "^4.17.21",
     "@types/morgan": "^1.9.9",
+    "@types/multicast-dns": "^7.2.4",
     "@types/node": "^20.14.2",
     "@types/nspell": "^2.1.6",
     "@types/unzipper": "^0.10.11",
