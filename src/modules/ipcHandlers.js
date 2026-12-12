@@ -11,6 +11,7 @@ import { checkDisk } from './checkDiskSpace.js';
 import chardet from "chardet";
 import iconv from "iconv-lite";
 import { convertSRTtoVTT, waitForFile } from './utils.js';
+import { setCastActive } from './cast.js';
 
 const { autoUpdater } = electronUpdater;
 
@@ -184,6 +185,8 @@ export function attachIPCHandlers(isDev, updateState) {
     setupAutoUpdater(win, updateState);
   });
   
+  ipcMain.on('cast-active', (event, active) => setCastActive(!!active));
+
   ipcMain.on('save-setting', (event, key, value) => {
     store.set(key, value);
   });

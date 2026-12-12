@@ -9,6 +9,7 @@ import log from 'electron-log';
 import store from './store.js';
 import { createTray } from './modules/tray.js';
 import electronUpdater from "electron-updater";
+import { isCasting, stopCastingBeforeQuit } from './modules/cast.js';
 
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -111,7 +112,17 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', async () => {
+let castStoppedForQuit = false;
+
+app.on('before-quit', async (event) => {
+  // A movie playing on a TV is stopped there first: the backend that sends it is about to close
+  if (isCasting() && !castStoppedForQuit && backendProcess) {
+    event.preventDefault();
+    castStoppedForQuit = true;
+    await stopCastingBeforeQuit();
+    app.quit();
+    return;
+  }
   globalShortcut.unregisterAll();
   if (backendProcess) {
     log.info("Killing backend process...");

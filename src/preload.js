@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveSetting: (key, value) => ipcRenderer.send(CHANNELS.SAVE_SETTING, key, value),
   setAlwaysOnTop: (value) => ipcRenderer.send('set-always-on-top', value),
   notify: (title, body) => ipcRenderer.send('notify', { title, body }),
+  // A movie is playing on a TV: the computer stays awake meanwhile
+  setCastActive: (active) => ipcRenderer.send('cast-active', !!active),
 
   openDirectoryDialog: async () => await ipcRenderer.invoke('open-directory-dialog'),
   openSubtitlesDirectoryDialog: async () => await ipcRenderer.invoke('open-subtitles-directory-dialog'),
