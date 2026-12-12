@@ -9,7 +9,9 @@ import { setSubtitleDelay, setSubtitleRate } from '@/store/movies/movies.slice';
 export type AutoSyncState =
     | { status: 'idle' }
     | { status: 'syncing' }
-    | { status: 'done' | 'failed'; message: string };
+    | { status: 'done'; message: string }
+    /** canRetry: whether syncing again (elsewhere, or later) could turn out otherwise */
+    | { status: 'failed'; message: string; canRetry: boolean };
 
 /**
  * A line nobody says: a sound or music description ("[door slams]", "♪ ... ♪"), in SDH subtitles.
@@ -29,10 +31,14 @@ const isSpoken = (text: string) => {
 
 const FAILURES: Record<string, string> = {
     'Too few subtitle lines around here': "There isn't enough dialogue around here to sync. Try again at a part where people talk.",
-    'No delay clearly fits': "No delay clearly fits here. Try again at a part where people talk, or these subtitles may be for another version of the movie.",
+    'Too few lines for the dialogue': "These subtitles only have lines for a small part of the dialogue (for example, only the parts in another language), too few to sync by listening. Set the delay by hand instead.",
+    'No delay clearly fits':"No delay clearly fits here. Try again at a part where people talk, or these subtitles may be for another version of the movie.",
     'Not enough of the movie could be heard yet': "Not enough of the movie has loaded yet. Try again in a moment.",
     'The video has no sound': "The video has no sound to sync with.",
 };
+
+/** Failures about the subtitles or the video themselves: syncing again would only say the same */
+const FINAL_FAILURES = new Set(['Too few lines for the dialogue', 'The video has no sound']);
 
 export const formatDelay = (delay: number) => `${delay > 0 ? '+' : ''}${Math.round(delay * 100) / 100}s`;
 
@@ -143,7 +149,7 @@ export const useSubtitleAutoSync = (
                     ? "Syncing isn't available on this computer."
                     : "Couldn't sync: the movie's audio couldn't be read.");
             setPrevious(null);
-            setState({ status: 'failed', message });
+            setState({ status: 'failed', message, canRetry: !(reason && FINAL_FAILURES.has(reason)) });
         }
     };
 

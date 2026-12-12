@@ -356,6 +356,14 @@ export const DRIFT_CHECK_TRUST = { maxHalfDisagreement: 1, minFit: 0.1 };
 const MIN_SPEED_GAIN = 0.05;
 
 /**
+ * How far apart the halves of a stretch may be for another speed: looser than for the plain
+ * timing, since the caller always confirms a speed change on a stretch half an hour away.
+ * Subtitles retimed for a PAL release are often looser too: the right timing for a French film's
+ * 25 fps subtitles fit 0.28 (the plain timing 0.18) with halves 0.6s apart.
+ */
+const SPEED_HALF_DISAGREEMENT_SECONDS = 1;
+
+/**
  * Like findDelay, also trying subtitles timed for a PAL release: the best trusted timing. For a
  * speed r, the cues' times divided by r are at this release's speed, off by delay / r. Another
  * speed is only taken when it fits clearly better than the plain timing (see MIN_SPEED_GAIN);
@@ -375,7 +383,7 @@ export const findTiming = (
     let best = atSpeed;
     for (const rate of fastRates) {
         const scaled = cues.map((cue) => ({ start: cue.start / rate, end: cue.end / rate }));
-        const result = findDelay(speech, windowStart, scaled, maxShift);
+        const result = findDelay(speech, windowStart, scaled, maxShift, { maxHalfDisagreement: SPEED_HALF_DISAGREEMENT_SECONDS });
         const delay = Math.round(result.delay * rate * 1000) / 1000;
         candidates.push({ rate, delay, confidence: result.confidence });
         if (!result.isConfident || result.confidence < atSpeed.confidence + MIN_SPEED_GAIN) continue;
@@ -471,6 +479,20 @@ const CONFIRM_TRIES = 2;
 const MIN_LINES_PER_STRETCH = 15;
 /** Less speech audio than this (a minute, in 10ms frames) can't either */
 const MIN_SPEECH_FRAMES = 60 * 100;
+/**
+ * The least share of their own span the lines can be shown for. Subtitles of all the dialogue are
+ * shown a quarter to a half of the time; ones for only some of it (the English lines of a French
+ * film, 3%) leave most of the speech heard without a line, and no timing fits it.
+ */
+const MIN_CUE_COVERAGE = 0.1;
+
+/** How much of the time from the first line to the last one a line is shown */
+export const cueCoverage = (cues: SyncCue[]) => {
+    if (!cues.length) return 0;
+    const span = Math.max(...cues.map((cue) => cue.end)) - Math.min(...cues.map((cue) => cue.start));
+    const shown = cues.reduce((sum, cue) => sum + cue.end - cue.start, 0);
+    return span > 0 ? shown / span : 0;
+};
 
 type TriedStretch = { start: number; result: SyncResult };
 
@@ -534,6 +556,12 @@ export const syncTiming = async (
     log: (message: string) => void = console.log,
 ): Promise<SyncOutcome> => {
     const { starts, length, latestStart, cues, speeds, canRead } = plan;
+    // Said right away, instead of after listening to stretches none of which can tell
+    const coverage = cueCoverage(cues);
+    if (cues.length && coverage < MIN_CUE_COVERAGE) {
+        log(`[subsync] the lines are shown ${Math.round(coverage * 1000) / 10}% of the time: too few to sync`);
+        return { status: 'failed', error: 'Too few lines for the dialogue', result: null };
+    }
     // A stretch is heard once per sync, even when the checks ask for it again
     const heard = new Map<number, Promise<Uint8Array>>();
     const readSpeech = (start: number) => {

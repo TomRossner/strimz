@@ -65,13 +65,15 @@ const SubtitleSyncToast = ({ autoSync }: SubtitleSyncToastProps) => {
                     {state.status === 'failed' && (
                         <>
                             <span className='text-amber-300'>{state.message}</span>
-                            <button
-                                type='button'
-                                onClick={autoSync.sync}
-                                className='shrink-0 text-blue-400 hover:text-blue-300 cursor-pointer'
-                            >
-                                Try again
-                            </button>
+                            {state.canRetry && (
+                                <button
+                                    type='button'
+                                    onClick={autoSync.sync}
+                                    className='shrink-0 text-blue-400 hover:text-blue-300 cursor-pointer'
+                                >
+                                    Try again
+                                </button>
+                            )}
                         </>
                     )}
 
