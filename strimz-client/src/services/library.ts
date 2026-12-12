@@ -257,6 +257,38 @@ export const removeHistoryForDownload = ({ hash, titles = [] }: { hash?: string;
     persist();
 };
 
+// The video files the backend lists in the downloads folder (see getDownloadedFiles)
+const LISTED_VIDEO_EXTENSIONS = ['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v'];
+
+/**
+ * Forgets what was watched from downloads deleted outside the app: the downloads forgotten (by
+ * hash), and the movies played from a file in the downloads folder that is no longer there. Files
+ * played from anywhere else are left alone.
+ * @param downloadsDir The downloads folder that was read
+ * @param existingFiles The video files in it, relative to it, read just now
+ * @param hashes The downloads forgotten
+ */
+export const removeHistoryForDeletedDownloads = (downloadsDir: string, existingFiles: string[], hashes: string[]) => {
+    const dir = normalizePath(downloadsDir).replace(/\/$/, '');
+    if (!dir) return;
+    const existing = new Set(existingFiles.map(normalizePath));
+    const forgotten = new Set(hashes.map((hash) => hash.toLowerCase()));
+
+    const next = snapshot.history.filter((entry) => {
+        if (entry.hash && forgotten.has(entry.hash.toLowerCase())) return false;
+        if (forgotten.has(entry.key.toLowerCase())) return false;
+        if (!entry.fileName) return true;
+        const filePath = normalizePath(entry.fileName);
+        if (!filePath.startsWith(`${dir}/`)) return true;
+        // A kind of file the downloads folder isn't searched for: it can't tell
+        if (!LISTED_VIDEO_EXTENSIONS.some((extension) => filePath.endsWith(extension))) return true;
+        return existing.has(filePath.slice(dir.length + 1));
+    });
+    if (next.length === snapshot.history.length) return;
+    snapshot = { ...snapshot, history: next };
+    persist();
+};
+
 /** Forgets a subtitle file that was deleted: what was watched with it resumes without subtitles */
 export const forgetSubtitleFile = (fileName: string) => {
     const name = fileName.toLowerCase();

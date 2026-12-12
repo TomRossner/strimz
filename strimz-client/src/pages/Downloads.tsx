@@ -13,7 +13,7 @@ import { TorrentErrorEvent, TorrentStatus, TorrentStatusEvent, describeStatus } 
 import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync, updateDownloadStatus, DownloadedFile } from '@/store/downloads/downloads.slice';
 import { getDownloadsCache, getSavedPosters, lookupSavedPoster, saveDownloadPoster, updateCachedPoster, CachedDownloadInfo } from '@/utils/downloadsCache';
 import { findPosterForRelease } from '@/utils/downloadPoster';
-import { getLibrarySnapshot, removeHistoryForDownload } from '@/services/library';
+import { getLibrarySnapshot, removeHistoryForDeletedDownloads, removeHistoryForDownload } from '@/services/library';
 import { savedLanguagesByMovie } from '@/utils/savedSubtitles';
 import { getDefaultSubtitlesPath } from '@/services/subtitles';
 import { resolveCountryCode } from '@/utils/detectLanguage';
@@ -197,7 +197,7 @@ const DownloadsPage = () => {
     // What this visit read, to forget the downloads deleted outside the app: undefined while it
     // loads, null if it couldn't be read (then nothing is forgotten)
     const [backendHashes, setBackendHashes] = useState<Set<string> | null | undefined>(undefined);
-    const [diskFiles, setDiskFiles] = useState<DownloadedFile[] | null | undefined>(undefined);
+    const [diskFiles, setDiskFiles] = useState<{ dir: string; files: DownloadedFile[] } | null | undefined>(undefined);
     // Both were read, and the downloads no longer on disk were forgotten
     const [hasCheckedDisk, setHasCheckedDisk] = useState(false);
 
@@ -211,20 +211,24 @@ const DownloadsPage = () => {
 
     // Fetch downloaded files when component mounts or settings change
     useEffect(() => {
-        if (settings.downloadsFolderPath) {
-            dispatch(fetchDownloadedFilesAsync(settings.downloadsFolderPath))
+        const dir = settings.downloadsFolderPath;
+        if (dir) {
+            dispatch(fetchDownloadedFilesAsync(dir))
                 .unwrap()
-                .then((files: DownloadedFile[]) => setDiskFiles(files))
+                .then((files: DownloadedFile[]) => setDiskFiles({ dir, files }))
                 .catch(() => setDiskFiles(null));
         }
     }, [settings.downloadsFolderPath, dispatch]);
 
     // Folders deleted outside the app (in Explorer): their downloads are forgotten, so they leave
-    // the list and aren't handed back to the backend below. Those it is running stay.
+    // the list and aren't handed back to the backend below, and leave Continue watching (as when
+    // deleted here). Those it is running stay.
     useEffect(() => {
         if (diskFiles === undefined || backendHashes === undefined) return;
-        if (diskFiles && backendHashes && forgetDownloadsMissingFromDisk(diskFiles, backendHashes).length > 0) {
-            setCacheValidationVersion((prev) => prev + 1);
+        if (diskFiles && backendHashes) {
+            const forgotten = forgetDownloadsMissingFromDisk(diskFiles.files, backendHashes);
+            if (forgotten.length > 0) setCacheValidationVersion((prev) => prev + 1);
+            removeHistoryForDeletedDownloads(diskFiles.dir, diskFiles.files.map((file) => file.path), forgotten);
         }
         setHasCheckedDisk(true);
     }, [diskFiles, backendHashes]);
