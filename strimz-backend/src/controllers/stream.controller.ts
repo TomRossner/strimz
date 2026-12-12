@@ -772,6 +772,38 @@ export const resumeTorrent = (req: Request, res: Response) => {
     return res.sendStatus(200);
 }
 
+/** Stops a torrent and forgets it, wherever it is: loaded, being added or looking for peers */
+const removeTorrent = (hash: string) => {
+    const torrent = activeTorrents.get(hash);
+
+    stoppedTorrents.delete(hash);
+    addingTorrents.delete(hash);
+
+    // Still looking for peers: stop looking
+    pendingTorrents.get(hash)?.cancel();
+
+    if (torrent) {
+        getVideoFile(torrent)?.deselect();
+        torrent.pause();
+        torrent.destroy();
+        activeTorrents.delete(hash);
+    }
+
+    // Left in the client without being tracked (e.g. a half-added restore): remove it too
+    const untracked = client?.torrents.find(tor => tor.infoHash.toLowerCase() === hash);
+    if (untracked) untracked.destroy();
+};
+
+/**
+ * A finished or paused torrent whose files were deleted outside the app (its folder, or its file
+ * for a single-file torrent, is gone). One still downloading writes its files again, so it stays,
+ * and so does one with nothing downloaded: its files may not have been made yet.
+ */
+const isDeletedFromDisk = (torrent: WebTorrent.Torrent) => {
+    if (!torrent.name || !torrent.path || !(torrent.done || torrent.paused) || !(torrent.progress > 0)) return false;
+    return !fs.existsSync(path.join(torrent.path, torrent.name));
+};
+
 export const deleteTorrent = async (req: Request, res: Response) => {
     const hashParam = req.params.hash;
     const hash = hashParam ? hashParam.toLowerCase() : '';
@@ -791,31 +823,7 @@ export const deleteTorrent = async (req: Request, res: Response) => {
         }
     }
     
-    // Handle torrent deletion
-    const torrent = activeTorrents.get(hash);
-    
-    // Remove from stoppedTorrents
-    stoppedTorrents.delete(hash);
-    
-    // Remove from addingTorrents if present
-    addingTorrents.delete(hash);
-
-    // Still looking for peers: stop looking
-    pendingTorrents.get(hash)?.cancel();
-
-    if (torrent) {
-        const videoFile = getVideoFile(torrent);
-        if (videoFile) {
-            videoFile.deselect();
-        }
-        torrent.pause();
-        torrent.destroy();
-        activeTorrents.delete(hash);
-    }
-
-    // Left in the client without being tracked (e.g. a half-added restore): remove it too
-    const untracked = client?.torrents.find(tor => tor.infoHash.toLowerCase() === hash);
-    if (untracked) untracked.destroy();
+    removeTorrent(hash);
 
     if (!dir) return res.sendStatus(200);
 
@@ -1132,6 +1140,11 @@ export const getTorrentData = async (req: Request, res: Response) => {
 
 export const getAllDownloads = async (req: Request, res: Response) => {
     try {
+        // Deleted from disk outside the app: no longer a download
+        for (const [hash, torrent] of [...activeTorrents.entries()]) {
+            if (isDeletedFromDisk(torrent)) removeTorrent(hash);
+        }
+
         // Map torrents to plain objects to avoid circular reference issues
         const downloads = Array.from(activeTorrents.entries()).map(([hash, torrent]) => {
             const videoFile = getVideoFile(torrent);
