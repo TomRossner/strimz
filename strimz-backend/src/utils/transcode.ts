@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { createRequire } from 'module';
 
 // A CommonJS package whose export is the path to its ffmpeg binary (null on an unsupported system)
-const ffmpegPath: string | null = createRequire(import.meta.url)('ffmpeg-static');
+export const ffmpegPath: string | null = createRequire(import.meta.url)('ffmpeg-static');
 
 /**
  * Audio the app's player (Chromium's <video>) can decode. Anything else (DTS, AC3, E-AC3,
@@ -37,6 +37,10 @@ export type MediaProbe = {
     height: number | null;
     /** The picture's frame rate (e.g. 23.976, 24, 25), when ffmpeg says it */
     fps: number | null;
+    /** How the picture is stored ("yuv420p", "yuv420p10le"...), when ffmpeg says it */
+    pixelFormat: string | null;
+    /** How brightness is encoded: "smpte2084" (HDR10), "arib-std-b67" (HLG), "bt709"... when the file says */
+    colorTransfer: string | null;
     audio: AudioStream[];
     /** The audio that plays by default, as an index into audio (null: no audio) */
     defaultAudio: number | null;
@@ -59,6 +63,8 @@ export const parseProbe = (text: string): MediaProbe => {
     let fps: number | null = null;
     let width: number | null = null;
     let height: number | null = null;
+    let pixelFormat: string | null = null;
+    let colorTransfer: string | null = null;
 
     for (const line of text.split(/\r?\n/)) {
         const match = line.match(/Stream #0:\d+(?:\[0x[0-9a-f]+\])?(?:\(([a-z]{2,3})\))?: (Video|Audio): ([a-z0-9_]+)/i);
@@ -75,6 +81,16 @@ export const parseProbe = (text: string): MediaProbe => {
                 if (size) {
                     width = Number(size[1]);
                     height = Number(size[2]);
+                }
+                // ", yuv420p10le(tv, bt2020nc/bt2020/smpte2084, progressive)," or ", yuv420p(progressive),":
+                // the format, then its range and colors (one name for all three, or space/primaries/transfer)
+                const format = line.match(/, ((?:yuvj?|p0|nv|gray|rgb|bgr|gbr)[a-z0-9_]*)(?:\(([^)]*)\))?, \d{2,5}x\d{2,5}/);
+                if (format) {
+                    pixelFormat = format[1];
+                    for (const part of (format[2] ?? '').split(',').map((item) => item.trim())) {
+                        if (part.includes('/')) colorTransfer = part.split('/')[2] ?? null;
+                        else if (/^(bt|smpte|arib)/.test(part)) colorTransfer = part;
+                    }
                 }
             }
             continue;
@@ -99,7 +115,10 @@ export const parseProbe = (text: string): MediaProbe => {
 
     const container = text.match(/Input #0, (.+?), from /)?.[1] ?? null;
 
-    return { container, duration: parseDuration(text), startTime, videoCodec, width, height, fps, audio, defaultAudio, needsTranscode };
+    return {
+        container, duration: parseDuration(text), startTime, videoCodec, width, height, fps, pixelFormat, colorTransfer,
+        audio, defaultAudio, needsTranscode,
+    };
 };
 
 const probes = new Map<string, Promise<MediaProbe>>();
@@ -188,7 +207,7 @@ export const findStreamStart = (src: string, at: number): Promise<number> => new
     });
 });
 
-const seekArgs = (at: number) => (at > 0 ? ['-ss', at.toFixed(3)] : []);
+export const seekArgs = (at: number) => (at > 0 ? ['-ss', at.toFixed(3)] : []);
 
 type TranscodeOptions = {
     src: string;

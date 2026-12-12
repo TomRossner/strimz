@@ -1,6 +1,7 @@
 import http from 'http';
 import { randomBytes } from 'crypto';
 import { pipeline } from 'stream';
+import type { ChildProcess } from 'child_process';
 
 /**
  * The only server other devices on the network can reach (the app's API listens on this computer
@@ -8,13 +9,21 @@ import { pipeline } from 'stream';
  * (a token) standing for its movie, which stops working when the cast ends.
  */
 
-/** Token -> the app's own stream address of the movie, on this computer */
-const sources = new Map<string, string>();
+/** A movie converted as it plays: a program (ffmpeg) writing it, started for each request */
+export type ConvertedSource = {
+    contentType: string;
+    start: () => ChildProcess;
+};
+
+/** Token -> the app's own stream address of the movie on this computer, or its conversion */
+const sources = new Map<string, string | ConvertedSource>();
+/** The conversion running for each token: a new request for it replaces it (only one is watched) */
+const running = new Map<string, ChildProcess>();
 
 let server: http.Server | null = null;
 let listening: Promise<number> | null = null;
 
-export const addSource = (source: string) => {
+export const addSource = (source: string | ConvertedSource) => {
     const token = randomBytes(16).toString('hex');
     sources.set(token, source);
     return token;
@@ -22,6 +31,8 @@ export const addSource = (source: string) => {
 
 export const removeSource = (token: string) => {
     sources.delete(token);
+    running.get(token)?.kill('SIGKILL');
+    running.delete(token);
 };
 
 const CORS_HEADERS = {
@@ -44,6 +55,8 @@ const handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
         return res.end();
     }
 
+    if (typeof source !== 'string') return serveConverted(match![1], source, req, res);
+
     // The TV's request is passed on to the app's own stream, as the player's would be: the torrent
     // fetches the pieces it asks for, and the file is closed when the TV lets go of it
     const headers: http.OutgoingHttpHeaders = {};
@@ -62,6 +75,48 @@ const handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
     });
     res.on('close', () => upstream.destroy());
     upstream.end();
+};
+
+/**
+ * A converted movie has no known length and can't be read from the middle: every request gets it
+ * from its start (the TV asks again to start elsewhere, under a new token). Asking for part of it
+ * gets the whole of it, which the TV's player understands (it then doesn't try to seek in it).
+ */
+const serveConverted = (token: string, source: ConvertedSource, req: http.IncomingMessage, res: http.ServerResponse) => {
+    const headers = { ...CORS_HEADERS, 'Content-Type': source.contentType, 'Cache-Control': 'no-store' };
+    if (req.method === 'HEAD') {
+        res.writeHead(200, headers);
+        return res.end();
+    }
+
+    running.get(token)?.kill('SIGKILL');
+    let ffmpeg: ChildProcess;
+    try {
+        ffmpeg = source.start();
+    } catch (error) {
+        console.warn('[cast] The movie could not be converted:', (error as Error).message);
+        res.writeHead(500, CORS_HEADERS);
+        return res.end();
+    }
+    running.set(token, ffmpeg);
+
+    let errors = '';
+    ffmpeg.stderr?.on('data', (chunk) => { errors += chunk.toString(); });
+    ffmpeg.on('error', (error) => console.warn('[cast] ffmpeg failed to start:', error.message));
+    ffmpeg.on('close', (code, signal) => {
+        if (running.get(token) === ffmpeg) running.delete(token);
+        if (signal !== 'SIGKILL' && code !== 0 && errors) {
+            console.warn(`[cast] ffmpeg exited with ${code}:`, errors.trim().slice(-2000));
+        }
+    });
+
+    res.writeHead(200, headers);
+    if (ffmpeg.stdout) pipeline(ffmpeg.stdout, res, () => {});
+    else res.end();
+    // The TV let go (it stopped, or asks again from elsewhere): nothing more to convert
+    res.on('close', () => {
+        if (ffmpeg.exitCode === null) ffmpeg.kill('SIGKILL');
+    });
 };
 
 /** Starts the server the first time a movie is cast. Resolves with its port. */

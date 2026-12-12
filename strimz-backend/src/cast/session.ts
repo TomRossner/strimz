@@ -3,8 +3,11 @@ import { CastDevice, getDevice } from './discovery.js';
 import { addSource, ensureCastServer, removeSource } from './castServer.js';
 import { localAddressFor } from './network.js';
 import { checkCastable } from './compat.js';
+import {
+    CastAttempt, CastLevel, CONVERTED_TYPE, describeAttempt, movieKind, pickEncoder, planAttempts, startConversion,
+} from './convert.js';
 import { ownStreamUrl } from '../utils/ownStream.js';
-import { isTranscodeAvailable, probeMedia } from '../utils/transcode.js';
+import { findStreamStart, isTranscodeAvailable, MediaProbe, probeMedia } from '../utils/transcode.js';
 
 export type CastState = 'connecting' | 'loading' | 'buffering' | 'playing' | 'paused' | 'ended' | 'stopped' | 'error';
 
@@ -23,6 +26,8 @@ export type CastStatus = {
     /** The TV's volume, 0 to 1 */
     volume: number;
     muted: boolean;
+    /** The movie is converted for the TV as it plays (jumping elsewhere restarts it there) */
+    converted: boolean;
     error: string | null;
     updatedAt: number;
 };
@@ -39,20 +44,48 @@ const LAUNCH_ATTEMPTS = 4;
 const LAUNCH_RETRY_MS = 1500;
 /** The TV only says where it is when something changes: it is asked this often while playing */
 const POLL_EVERY_MS = 1000;
+/**
+ * A TV that can't play a movie may first take it, even say it plays, then give up: an error
+ * before it got this far into the movie is a refusal, and the next way of sending it is tried.
+ */
+const REFUSAL_WITHIN_SECONDS = 15;
+/** Jumps this close together (presses of +15s...) restart a converted movie once, at the last */
+const SEEK_GATHER_MS = 500;
+/** A converted movie that ends this long before its end was cut short (the conversion failed) */
+const EARLY_END_SECONDS = 60;
+const MAX_EARLY_END_RESUMES = 3;
 
 type Session = {
     id: number;
     device: CastDevice;
     client: Client;
     player: DefaultMediaReceiver | null;
-    token: string;
+    /** The app's own stream of the movie, on this computer */
+    stream: { src: string; key: string };
+    probe: MediaProbe | null;
+    /** The ways of sending the movie, in order, and the one in use */
+    attempts: CastAttempt[];
+    attempt: number;
+    /** The TV's address of the movie (a token of the cast server) */
+    token: string | null;
+    /** The movie's time at the TV's time 0 (a converted movie starts where it was asked to) */
+    offset: number;
+    /** Where in the movie the TV was last asked to start */
+    loadedFrom: number;
+    /** The TV played the movie as last sent, well past where it started: an error now isn't a refusal */
+    confirmed: boolean;
+    /** The TV is being given the movie (again): its news about the movie it had is old */
+    loading: boolean;
+    mediaSessionId: number | null;
+    /** A jump in a converted movie, waiting for others to gather: where to, and whether to play */
+    seek: { to: number; play: boolean; timer: NodeJS.Timeout } | null;
+    /** Restarts of a converted movie, one after the other */
+    restarts: Promise<void>;
+    earlyEnds: number;
     poll: NodeJS.Timeout | null;
-    /** Above 1080p: what many TVs' built-in Chromecast can't play */
-    ultraHd: boolean;
-    /** 5.1 (or more) AAC sound: refused by some TVs (Dolby's AC3/E-AC3 5.1 play) */
-    surroundAac: boolean;
     /** The user stopped it: the TV's player closing is expected, not news */
     stopping: boolean;
+    media: { address: string; port: number; title: string; image: string | null };
     status: CastStatus;
 };
 
@@ -66,6 +99,7 @@ const IDLE: CastStatus = {
     duration: 0,
     volume: 1,
     muted: false,
+    converted: false,
     error: null,
     updatedAt: 0,
 };
@@ -74,6 +108,12 @@ let session: Session | null = null;
 let lastStatus: CastStatus = IDLE;
 let nextId = 1;
 const listeners = new Set<(status: CastStatus) => void>();
+
+/**
+ * What each TV needed for each kind of movie (device id | movieKind -> level): the next movie of
+ * that kind goes straight there instead of first trying what the TV refused.
+ */
+const learned = new Map<string, CastLevel>();
 
 export const getCastStatus = () => lastStatus;
 
@@ -102,7 +142,10 @@ const end = (current: Session, changes: Partial<CastStatus>) => {
     if (wasCurrent) session = null;
     if (current.poll) clearInterval(current.poll);
     current.poll = null;
-    removeSource(current.token);
+    if (current.seek) clearTimeout(current.seek.timer);
+    current.seek = null;
+    if (current.token) removeSource(current.token);
+    current.token = null;
     try {
         current.client.close();
     } catch {
@@ -117,31 +160,70 @@ const stoppedOnTv = (current: Session): Partial<CastStatus> => ({
     error: current.status.state === 'ended' ? null : 'Casting was stopped on the TV.',
 });
 
-/** Why the TV refused the movie, as far as can be told */
-const cantPlay = (current: Session) => {
-    const name = current.device.name;
-    if (current.ultraHd) return `${name} can't play 4K video. Pick the 1080p version of the movie to cast it.`;
-    if (current.surroundAac) return `${name} can't play this movie's 5.1 sound (AAC). A version without 5.1 sound can be cast.`;
-    return `${name} can't play this file.`;
+const cantPlay = (current: Session) => (current.attempts.length > 1
+    ? `${current.device.name} couldn't play this movie, even converted.`
+    : `${current.device.name} can't play this file.`);
+
+const isConverted = (current: Session) => current.attempts[current.attempt]?.level !== 'direct';
+
+const learnedKey = (current: Session) => (current.probe ? `${current.device.id}|${movieKind(current.probe)}` : null);
+
+/** The TV refused the movie as it was sent: the next way of sending it, from the same place */
+const tryNextAttempt = (current: Session) => {
+    if (current.attempt + 1 >= current.attempts.length) return false;
+    current.attempt++;
+    console.log(`[cast] ${current.device.name} refused it; now trying ${describeAttempt(current.attempts[current.attempt])}`);
+    return true;
 };
 
 const fromMediaStatus = (current: Session, media: MediaStatus) => {
+    if (session !== current || current.loading) return;
+    // News about a movie the TV had before this one (statuses can arrive late)
+    if (current.mediaSessionId !== null && media.mediaSessionId !== undefined && media.mediaSessionId !== current.mediaSessionId) return;
+
     // Idle just after loading, the TV says 0 until it has gone to the requested time
     const starting = media.playerState === 'IDLE' && !media.idleReason;
-    const changes: Partial<CastStatus> = {
-        currentTime: starting ? current.status.currentTime : media.currentTime ?? current.status.currentTime,
-    };
-    if (media.media?.duration && media.media.duration > 0) changes.duration = media.media.duration;
+    const currentTime = starting || typeof media.currentTime !== 'number'
+        ? current.status.currentTime
+        : media.currentTime + current.offset;
+    const changes: Partial<CastStatus> = { currentTime };
+    // A converted movie's length is the movie's, not that of what the TV was sent
+    if (!isConverted(current) && media.media?.duration && media.media.duration > 0) changes.duration = media.media.duration;
+    const played = currentTime - current.loadedFrom;
 
     switch (media.playerState) {
-        case 'PLAYING': changes.state = 'playing'; break;
+        case 'PLAYING':
+            changes.state = 'playing';
+            if (!current.confirmed && played > REFUSAL_WITHIN_SECONDS) {
+                current.confirmed = true;
+                current.earlyEnds = 0;
+                // It plays: the next movie of this kind goes straight to what worked
+                const key = learnedKey(current);
+                const level = current.attempts[current.attempt].level;
+                if (key && current.attempt > 0 && learned.get(key) !== level) {
+                    learned.set(key, level);
+                    console.log(`[cast] ${current.device.name} plays this kind of movie when sent as "${level}"`);
+                }
+            }
+            break;
         case 'PAUSED': changes.state = 'paused'; break;
         case 'BUFFERING': changes.state = 'buffering'; break;
         case 'IDLE':
             if (media.idleReason === 'FINISHED') {
+                const duration = current.status.duration;
+                // A conversion that stopped before the end (the file couldn't be read further...): on from there
+                if (isConverted(current) && duration > 0 && currentTime < duration - EARLY_END_SECONDS
+                    && current.earlyEnds < MAX_EARLY_END_RESUMES) {
+                    current.earlyEnds++;
+                    console.warn(`[cast] The converted movie stopped at ${currentTime.toFixed(0)}s; going on from there`);
+                    return restartFrom(current, currentTime, true);
+                }
                 changes.state = 'ended';
-                changes.currentTime = current.status.duration || changes.currentTime;
+                changes.currentTime = duration || currentTime;
             } else if (media.idleReason === 'ERROR') {
+                if (!current.confirmed && tryNextAttempt(current)) {
+                    return restartFrom(current, current.loadedFrom, true);
+                }
                 return end(current, { state: 'error', error: cantPlay(current) });
             } else if (media.idleReason === 'CANCELLED' || media.idleReason === 'INTERRUPTED') {
                 return end(current, stoppedOnTv(current));
@@ -183,6 +265,110 @@ const publicImage = (value: unknown) => {
     }
 };
 
+/** The TV said no to what it was given (as opposed to not answering, or the connection failing) */
+const isRefusal = (error: unknown) => /^Load (failed|cancelled)$/i.test((error as Error)?.message ?? '');
+
+/** Gives the TV the movie from `at`, the current way of sending it. Resolves once the TV took it. */
+const loadAttempt = async (current: Session, at: number, autoplay: boolean) => {
+    const player = current.player;
+    if (!player) throw new CastError(409, 'Nothing is being cast.');
+    const attempt = current.attempts[current.attempt];
+    const duration = current.probe?.duration ?? 0;
+
+    let token: string;
+    let offset = 0;
+    let contentType: string;
+    if (attempt.level === 'direct') {
+        token = addSource(current.stream.src);
+        contentType = attempt.contentType;
+    } else {
+        const { conversion } = attempt;
+        offset = at;
+        // Copied video starts on the keyframe before `at`: that frame is the TV's time 0
+        if (conversion.video.copy && at > 0) {
+            try {
+                const keyframe = await findStreamStart(current.stream.src, at);
+                offset = Math.max(0, Math.min(at, keyframe - (current.probe?.startTime ?? 0)));
+            } catch {
+                offset = at;
+            }
+        }
+        const encoder = conversion.video.copy ? null : await pickEncoder();
+        const src = current.stream.src;
+        token = addSource({ contentType: CONVERTED_TYPE, start: () => startConversion(conversion, src, at, encoder) });
+        contentType = CONVERTED_TYPE;
+    }
+    if (session !== current) {
+        removeSource(token);
+        return;
+    }
+
+    // The previous address stops working: what the TV still reads from it is let go
+    if (current.token) removeSource(current.token);
+    current.token = token;
+    current.offset = offset;
+    current.loadedFrom = at;
+    current.confirmed = false;
+    current.loading = true;
+    current.mediaSessionId = null;
+
+    const media = {
+        contentId: `http://${current.media.address}:${current.media.port}/cast/${token}/media`,
+        contentType,
+        streamType: 'BUFFERED',
+        ...(duration > offset ? { duration: duration - offset } : {}),
+        metadata: {
+            type: 0,
+            metadataType: 1,
+            title: current.media.title,
+            images: current.media.image ? [{ url: current.media.image }] : [],
+        },
+    };
+    // On a refusal `loading` stays on: the TV's news about what it refused is old once the next
+    // way is tried (and when none is left, the session ends)
+    const loaded = await withTimeout(new Promise<MediaStatus>((resolve, reject) => {
+        player.load(media, { autoplay, currentTime: attempt.level === 'direct' ? Math.max(0, at) : 0 },
+            (error, status) => (error || !status ? reject(error ?? new Error('Load failed')) : resolve(status)));
+    }), LOAD_TIMEOUT_MS, `${current.device.name} took too long to start the movie.`);
+    if (session !== current) return;
+    current.mediaSessionId = typeof loaded.mediaSessionId === 'number' ? loaded.mediaSessionId : null;
+    current.loading = false;
+    fromMediaStatus(current, loaded);
+};
+
+/** Gives the TV the movie from `at`, trying the next way of sending it each time it is refused */
+const playFrom = async (current: Session, at: number, autoplay: boolean) => {
+    for (;;) {
+        update(current, { state: 'loading', currentTime: at, converted: isConverted(current) });
+        try {
+            await loadAttempt(current, at, autoplay);
+            return;
+        } catch (error) {
+            if (session !== current) return;
+            if (isRefusal(error) && tryNextAttempt(current)) continue;
+            throw error;
+        }
+    }
+};
+
+/** Gives the TV the movie again from `at` (a jump in a converted movie, a refusal, a cut-short conversion) */
+const restartFrom = (current: Session, at: number, play: boolean) => {
+    current.loading = true;
+    update(current, { currentTime: at, state: play ? 'buffering' : 'paused' });
+    current.restarts = current.restarts.then(async () => {
+        if (session !== current) return;
+        try {
+            await playFrom(current, at, play);
+        } catch (error) {
+            console.warn('[cast] Restarting failed:', error);
+            end(current, {
+                state: 'error',
+                error: error instanceof CastError ? error.message : isRefusal(error) ? cantPlay(current) : `Lost the movie on ${current.device.name}.`,
+            });
+        }
+    });
+};
+
 export type StartCastOptions = {
     deviceId: string;
     src: string;
@@ -201,25 +387,23 @@ export const startCast = async ({ deviceId, src, title, poster, startAt = 0 }: S
     const stream = ownStreamUrl(src);
     if (!stream) throw new CastError(400, 'This video can\'t be cast.');
 
-    let duration = 0;
-    let ultraHd = false;
-    let surroundAac = false;
-    let contentType = 'video/mp4';
+    let probe: MediaProbe | null = null;
+    let attempts: CastAttempt[] = [{ level: 'direct', contentType: 'video/mp4' }];
     if (isTranscodeAvailable()) {
-        let probe;
         try {
             probe = await probeMedia(stream.src, stream.key);
         } catch {
             throw new CastError(503, 'The movie isn\'t ready yet. Try again in a few seconds.');
         }
-        const check = checkCastable(probe);
-        if (!check.castable) throw new CastError(422, check.reason);
-        contentType = check.contentType;
-        duration = probe.duration;
-        ultraHd = (probe.width ?? 0) > 1920 || (probe.height ?? 0) > 1080;
-        const audio = probe.defaultAudio !== null ? probe.audio[probe.defaultAudio] : null;
-        surroundAac = audio?.codec === 'aac' && !!audio.channels && !/^(mono|stereo|1 channels|2 channels)$/.test(audio.channels);
+        attempts = planAttempts(probe);
+        if (!attempts.length) {
+            const check = checkCastable(probe);
+            throw new CastError(422, check.castable ? 'This video can\'t be cast.' : check.reason);
+        }
     }
+    // Straight to what this TV needed for a movie of this kind before
+    const known = probe ? learned.get(`${device.id}|${movieKind(probe)}`) : undefined;
+    const first = Math.max(0, attempts.findIndex((attempt) => attempt.level === known));
 
     const address = localAddressFor(device.host);
     if (!address) throw new CastError(503, 'This computer isn\'t connected to a network.');
@@ -227,18 +411,28 @@ export const startCast = async ({ deviceId, src, title, poster, startAt = 0 }: S
 
     if (session) await stopCast();
 
-    const token = addSource(stream.src);
     const client = new Client();
     const current: Session = {
         id: nextId++,
         device,
         client,
         player: null,
-        token,
+        stream,
+        probe,
+        attempts,
+        attempt: first,
+        token: null,
+        offset: 0,
+        loadedFrom: startAt,
+        confirmed: false,
+        loading: false,
+        mediaSessionId: null,
+        seek: null,
+        restarts: Promise.resolve(),
+        earlyEnds: 0,
         poll: null,
-        ultraHd,
-        surroundAac,
         stopping: false,
+        media: { address, port, title: title || 'Strimz', image: publicImage(poster) },
         status: {
             ...IDLE,
             active: true,
@@ -247,11 +441,13 @@ export const startCast = async ({ deviceId, src, title, poster, startAt = 0 }: S
             src,
             state: 'connecting',
             currentTime: startAt,
-            duration,
+            duration: probe?.duration ?? 0,
+            converted: attempts[first].level !== 'direct',
         },
     };
     session = current;
     update(current, {});
+    console.log(`[cast] ${device.name}: ${describeAttempt(attempts[first])}`);
 
     client.on('error', (error: Error) => {
         console.warn(`[cast] ${device.name}:`, error.message);
@@ -286,29 +482,12 @@ export const startCast = async ({ deviceId, src, title, poster, startAt = 0 }: S
         player.on('close', () => {
             if (!current.stopping) end(current, stoppedOnTv(current));
         });
-        update(current, { state: 'loading' });
 
-        const image = publicImage(poster);
-        const media = {
-            contentId: `http://${address}:${port}/cast/${token}/media`,
-            contentType,
-            streamType: 'BUFFERED',
-            ...(duration > 0 ? { duration } : {}),
-            metadata: {
-                type: 0,
-                metadataType: 1,
-                title: title || 'Strimz',
-                images: image ? [{ url: image }] : [],
-            },
-        };
-        const loaded = await withTimeout(new Promise<MediaStatus>((resolve, reject) => {
-            player.load(media, { autoplay: true, currentTime: Math.max(0, startAt) }, (error, status) => (error || !status ? reject(error) : resolve(status)));
-        }), LOAD_TIMEOUT_MS, `${device.name} took too long to start the movie.`);
+        await playFrom(current, Math.max(0, startAt), true);
         if (session !== current) return getCastStatus();
-        fromMediaStatus(current, loaded);
 
         current.poll = setInterval(() => {
-            if (session !== current || !current.player) return;
+            if (session !== current || !current.player || current.loading) return;
             if (!['playing', 'buffering', 'loading'].includes(current.status.state)) return;
             current.player.getStatus((error, media) => {
                 if (!error && media) fromMediaStatus(current, media);
@@ -321,7 +500,7 @@ export const startCast = async ({ deviceId, src, title, poster, startAt = 0 }: S
     } catch (error) {
         const message = error instanceof CastError
             ? error.message
-            : (error as Error)?.message === 'Load failed'
+            : isRefusal(error)
                 ? cantPlay(current)
                 : `Couldn't cast to ${device.name}.`;
         console.warn('[cast] Starting failed:', error);
@@ -349,14 +528,45 @@ export const sendCastCommand = (command: CastCommand) => {
 
     switch (command.action) {
         case 'play':
+            // A jump waiting to happen: it plays once there
+            if (current.seek) {
+                current.seek.play = true;
+                return update(current, { state: 'buffering' });
+            }
             update(current, { state: 'buffering' });
             return player.play(onMedia);
         case 'pause':
+            if (current.seek) {
+                current.seek.play = false;
+                return update(current, { state: 'paused' });
+            }
             return player.pause(onMedia);
         case 'seek': {
-            const time = Math.max(0, Number(command.value) || 0);
-            update(current, { currentTime: time, state: current.status.state === 'paused' ? 'paused' : 'buffering' });
-            return player.seek(time, onMedia);
+            const duration = current.status.duration;
+            const time = Math.min(duration > 1 ? duration - 1 : Infinity, Math.max(0, Number(command.value) || 0));
+            const paused = current.seek ? !current.seek.play : current.status.state === 'paused';
+            update(current, { currentTime: time, state: paused ? 'paused' : 'buffering' });
+            if (!isConverted(current)) {
+                // Where the TV is asked to go is where it starts from now
+                if (!current.confirmed) current.loadedFrom = time;
+                return player.seek(time, onMedia);
+            }
+
+            // A converted movie can't be jumped in: it starts again from there. Quick jumps one
+            // after the other (pressing +15s three times) restart it once, at the last.
+            current.loading = true;
+            if (current.seek) clearTimeout(current.seek.timer);
+            const seek = {
+                to: time,
+                play: !paused,
+                timer: setTimeout(() => {
+                    if (current.seek !== seek) return;
+                    current.seek = null;
+                    restartFrom(current, seek.to, seek.play);
+                }, SEEK_GATHER_MS),
+            };
+            current.seek = seek;
+            return;
         }
         case 'volume': {
             const level = Math.min(1, Math.max(0, Number(command.value)));
