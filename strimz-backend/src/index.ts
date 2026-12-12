@@ -32,6 +32,18 @@ import { warmHomeRails } from './controllers/movies.controller.js';
 
 const app = express();
 const PORT: number = parseInt(process.env.PORT as string) || 3003;
+// Only this computer can reach the API: it reads and deletes files on disk, so other devices on
+// the network must not be able to call it
+const HOST = '127.0.0.1';
+
+/** The app's own pages: the dev server and the packaged app's static server, both on this computer */
+const isLocalOrigin = (origin: string) => {
+    try {
+        return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname);
+    } catch {
+        return false;
+    }
+};
 
 const httpServer = createServer(app);
 const ioServer = new Server(httpServer, {
@@ -41,8 +53,9 @@ const ioServer = new Server(httpServer, {
 });
 
 app.use(express.json({ limit: '20mb' }));
+// Websites open in a browser on this computer can't read the API's answers either
 app.use(cors({
-    origin: '*',
+    origin: (origin, callback) => callback(null, !origin || isLocalOrigin(origin)),
 }));
 app.use(morgan('dev'));
 
@@ -83,8 +96,8 @@ const init = async (): Promise<void> => {
     try {
         validateEnvVars();
         
-        httpServer.listen(PORT, () => {
-            console.log(`Server running on port ${PORT}...`);
+        httpServer.listen(PORT, HOST, () => {
+            console.log(`Server running on ${HOST}:${PORT}...`);
             // Ensure ping endpoint is ready
             console.log('Ping endpoint available at /api/ping');
             // The Library's slow rows, ready before it opens
