@@ -10,6 +10,7 @@ import deleteDirectory from "../utils/deleteDirectory.js";
 import { extractImdbCodeFromText } from "../utils/extractImdbCode.js";
 import { yts } from "../yts/yts.js";
 import { EventEmitter } from "events";
+import { pipeline, Readable } from "stream";
 import {
     METADATA_TIMEOUT_MS,
     TORRENT_NOT_FOUND_MESSAGE,
@@ -551,6 +552,15 @@ export const updateClientLimits = (req: Request, res: Response) => {
     return res.sendStatus(200);
 };
 
+/**
+ * Sends a stream as the response, and stops it when the response ends early: the player drops its
+ * request on every seek, and on leaving. Piped, the stream stayed open, and with it the file: on
+ * Windows a file still open can't be deleted (it stays, "delete pending", and can't be opened again).
+ */
+const sendStream = (stream: Readable, res: Response) => {
+    pipeline(stream, res, () => {});
+};
+
 const streamWithRange = (videoFile: WebTorrent.TorrentFile, fileSize: number, range: string, res: Response) => {
     const parts = range.replace(/bytes=/, "").split("-");
     const start = parseInt(parts[0], 10);
@@ -582,7 +592,9 @@ const streamWithRange = (videoFile: WebTorrent.TorrentFile, fileSize: number, ra
         return res.status(500).json({ error: "Stream failed. Please try again with a different torrent." });
     }
 
+    // Errors it can recover from are handled above: piped, and stopped when the response ends early
     stream.pipe(res);
+    res.on("close", () => (stream as unknown as Readable).destroy());
 }
 
 const initStream = (videoFile: WebTorrent.TorrentFile, fileSize: number, res: Response) => {
@@ -608,7 +620,9 @@ const initStream = (videoFile: WebTorrent.TorrentFile, fileSize: number, res: Re
         return res.status(500).json({ error: "Stream failed. Please try again with a different torrent." });
     }
 
+    // Errors it can recover from are handled above: piped, and stopped when the response ends early
     stream.pipe(res);
+    res.on("close", () => (stream as unknown as Readable).destroy());
 }
 
 const waitForTorrent = async (hash: string, timeout = 5000) => {
@@ -926,7 +940,7 @@ const streamFromDisk = (req: Request, res: Response, downloadDir: string, torren
         'Access-Control-Allow-Origin': '*',
     });
 
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    sendStream(fs.createReadStream(filePath, { start, end }), res);
 }
 
 export const streamFileByPath = async (req: Request, res: Response) => {
@@ -968,7 +982,7 @@ export const streamFileByPath = async (req: Request, res: Response) => {
                 'Content-Type': mime,
                 'Access-Control-Allow-Origin': '*',
             });
-            return fs.createReadStream(resolvedPath).pipe(res);
+            return sendStream(fs.createReadStream(resolvedPath), res);
         }
 
         // Handle range requests
@@ -987,7 +1001,7 @@ export const streamFileByPath = async (req: Request, res: Response) => {
             'Access-Control-Allow-Origin': '*',
         });
 
-        fs.createReadStream(resolvedPath, { start, end }).pipe(res);
+        sendStream(fs.createReadStream(resolvedPath, { start, end }), res);
     } catch (error) {
         console.error('Error streaming file:', error);
         if (!res.headersSent) {
