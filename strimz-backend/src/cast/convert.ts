@@ -231,6 +231,9 @@ export const startConversion = (conversion: Conversion, src: string, start: numb
         '-hide_banner', '-nostdin', '-loglevel', 'error',
         '-protocol_whitelist', 'http,tcp',
         ...(conversion.makeTimestamps ? ['-fflags', '+genpts'] : []),
+        // Copied video can only start on a keyframe (before `start`): the sound starts there too,
+        // not at `start`. (Starting seconds after the picture, it made the TV show subtitles late.)
+        ...(conversion.video.copy && start > 0 ? ['-noaccurate_seek'] : []),
         ...seekArgs(start),
         '-i', src,
         '-map', '0:v:0',
