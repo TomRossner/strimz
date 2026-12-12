@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { twMerge } from 'tailwind-merge';
 import { MdCast, MdCastConnected } from 'react-icons/md';
 import Button from '../Button';
+import LoadingIcon from '../LoadingIcon';
 import type { CastSession } from './useCastSession';
 
 /** How long the search runs before the list says nothing was found */
@@ -104,7 +105,15 @@ const CastMenu = ({ cast, onOpenChange, closeSignal }: CastMenuProps) => {
                     ${isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}
                 `)}
             >
-                <p className='text-start text-base'>Cast to a TV</p>
+                <div className='flex items-center justify-between gap-2'>
+                    <p className='text-start text-base'>Cast to a TV</p>
+                    {/* Still looking: more TVs may show up */}
+                    {isOpen && !searchedLong && devices.length > 0 && (
+                        <span title='Looking for more TVs' className='flex'>
+                            <LoadingIcon size={14} />
+                        </span>
+                    )}
+                </div>
 
                 {isCasting && (
                     <div className='flex items-center justify-between gap-2 rounded-sm bg-stone-900/60 px-2 py-1.5 text-sm'>
@@ -144,7 +153,12 @@ const CastMenu = ({ cast, onOpenChange, closeSignal }: CastMenuProps) => {
                     })}
                 </div>
 
-                {isStarting && <p className='text-sm text-stone-300'>Connecting to the TV…</p>}
+                {isStarting && (
+                    <p className='flex items-center gap-2 text-sm text-stone-300'>
+                        <LoadingIcon size={14} />
+                        Connecting to the TV…
+                    </p>
+                )}
 
                 {!devices.length && (
                     searchedLong ? (
@@ -154,7 +168,10 @@ const CastMenu = ({ cast, onOpenChange, closeSignal }: CastMenuProps) => {
                             private networks. A VPN can also hide the TV.
                         </p>
                     ) : (
-                        <p className='text-sm text-stone-300'>Looking for TVs…</p>
+                        <p className='flex items-center gap-2 text-sm text-stone-300'>
+                            <LoadingIcon size={14} />
+                            Looking for TVs…
+                        </p>
                     )
                 )}
             </div>
