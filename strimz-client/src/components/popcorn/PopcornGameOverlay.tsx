@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { RxCross2 } from 'react-icons/rx';
 import { closePopcornGame, dismissPopcornNotice, getPopcornGame, usePopcornGame } from '@/utils/popcornGame';
@@ -12,8 +13,22 @@ import { sounds, togglePopcornMuted, usePopcornMuted } from './popcornSounds';
  * Popcorn Catch over the whole app, opened from "Play while you wait". It stays open from the
  * loading screen to the player; when the movie is ready the game pauses and says so.
  */
+/** The element shown fullscreen (the player's), or null: only what is inside it can be seen */
+const useFullscreenElement = () => {
+    const [element, setElement] = useState<Element | null>(() => document.fullscreenElement);
+    useEffect(() => {
+        const handleChange = () => setElement(document.fullscreenElement);
+        document.addEventListener('fullscreenchange', handleChange);
+        return () => document.removeEventListener('fullscreenchange', handleChange);
+    }, []);
+    return element;
+};
+
 const PopcornGameOverlay = () => {
     const { open, notice } = usePopcornGame();
+    // In fullscreen the game goes inside the fullscreen element, or it would be hidden behind it.
+    // Moving it there remounts the game, which keeps its round (paused) like on a close.
+    const fullscreenElement = useFullscreenElement();
     const isMuted = usePopcornMuted();
     const phase = usePopcornPhase();
     const pauseLabel = phase === 'playing' ? 'Pause (P)'
@@ -52,7 +67,7 @@ const PopcornGameOverlay = () => {
 
     // Opens and closes like the app's other dialogs (see Dialog): it scales up from 80% as it fades
     // in, and back down as it fades out; the backdrop fades with it
-    return (
+    return createPortal(
         <AnimatePresence>
             {open && (
                 <motion.div
@@ -147,7 +162,8 @@ const PopcornGameOverlay = () => {
                     </motion.div>
                 </motion.div>
             )}
-        </AnimatePresence>
+        </AnimatePresence>,
+        fullscreenElement ?? document.body
     );
 };
 
