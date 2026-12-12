@@ -1,8 +1,8 @@
 # 🎬 Strimz
 
-**Strimz** is a desktop app for browsing movies and **streaming them straight from torrents**: no waiting for the download to finish. Open a `.torrent` file, paste a magnet link, or pick a movie from the built-in library, and playback starts as soon as enough of it has arrived.
+**Strimz** is a desktop app for browsing movies and **streaming them straight from torrents**: no waiting for the download to finish. Open a `.torrent` file, paste a magnet link, or pick a movie from the built-in library, and playback starts as soon as enough of it has arrived — on your computer or on a Chromecast TV.
 
-Built with **Electron**, **React** and **Node.js** (WebTorrent), with subtitles, watch history, downloads management and a little game to play while a movie loads.
+Built with **Electron**, **React** and **Node.js** (WebTorrent), with subtitles, casting, watch history, downloads management and a little game to play while a movie loads.
 
 > ⚠️ This project is intended for educational and personal use only. Strimz uses publicly available torrent metadata and does **not** host or promote copyrighted content.
 
@@ -24,10 +24,18 @@ Built with **Electron**, **React** and **Node.js** (WebTorrent), with subtitles,
 - Resume where you left off, *play next* overlay and keyboard shortcuts
 - Optional VPN check and reminder before streaming
 
+### 📺 Cast to a TV
+- Finds **Chromecast** devices (including Google TVs with Chromecast built-in) on your network
+- Cast from the player and control playback, seeking, volume and mute from Strimz
+- Movies the TV can't play are **converted on the fly**: 4K → 1080p H.264 (HDR tone-mapped to SDR), 5.1 AAC/DTS/TrueHD → Dolby AC3 5.1, and formats like AVI are converted; the casting screen says when a movie is being converted
+- Uses the graphics card for encoding when it can (NVENC, Quick Sync, AMF), otherwise x264
+- Remembers what each TV needed, so the next movie of the same kind starts faster
+- Keeps the computer awake while casting and stops the TV when you quit
+
 ### 📄 Subtitles
 - Automatic subtitle search (OpenSubtitles), best matches listed first per language, also for magnet links and local files
 - Load your own `.srt` files
-- **Auto-sync** with speed correction, plus a manual delay control
+- **Auto-sync** against the movie's audio, with speed correction (e.g. subtitles timed for 25 fps) and a manual delay control; Strimz tells you when a file is too sparse to sync
 - Adjustable font size and style, correct right-to-left rendering (Hebrew, Arabic)
 - Downloaded subtitles are saved and can be managed from Settings
 
@@ -36,9 +44,10 @@ Built with **Electron**, **React** and **Node.js** (WebTorrent), with subtitles,
 - Pause, queue, cancel and delete (with confirmation); magnet downloads resume after a restart
 - Play finished or in-progress downloads directly
 - Disk-space check before starting
+- Downloads whose files were deleted outside the app are removed from Downloads and Continue watching
 
 ### 🎮 Popcorn Catch
-A small game, with sound, to play while a movie is loading. The movie starts as soon as you close it.
+A small game, with sound, to play while a movie is loading. It also shows over the player in fullscreen, and the movie starts as soon as you close it.
 
 ### ⚙️ Settings & app
 - Download and subtitles folders, active downloads, max download/upload speed and max connections
@@ -46,6 +55,7 @@ A small game, with sound, to play while a movie is loading. The movie starts as 
 - **Automatic updates** from GitHub releases, with an in-app changelog
 - Bug/feedback report page
 - System tray integration
+- The local API only accepts connections from your own computer; a TV only gets a separate server for the movie being cast, behind a random token
 
 ---
 
@@ -55,7 +65,7 @@ A small game, with sound, to play while a movie is loading. The movie starts as 
 | --- | --- |
 | Desktop shell | Electron, electron-builder, electron-updater, electron-store |
 | Frontend (`strimz-client`) | React 19, Vite, TypeScript, Redux Toolkit, React Router, Tailwind CSS, Framer Motion, Vidstack |
-| Backend (`strimz-backend`) | Node.js, Express, TypeScript, WebTorrent, Socket.IO, FFmpeg (`ffmpeg-static`) |
+| Backend (`strimz-backend`) | Node.js, Express, TypeScript, WebTorrent, Socket.IO, FFmpeg (`ffmpeg-static`), castv2-client + multicast-dns (Chromecast) |
 | Data sources | YTS, TMDB, OpenSubtitles |
 
 ---
@@ -88,16 +98,17 @@ cd strimz
 # Root (Electron) dependencies
 npm install
 
-# Backend dependencies + build (Electron runs the backend from strimz-backend/dist)
+# Backend dependencies
 cd strimz-backend
 npm install
-npm run build
 
 # Frontend dependencies
 cd ../strimz-client
 npm install
 cd ..
 ```
+
+> ℹ️ npm 12+ blocks dependencies' install scripts unless the project allows them. The `allowScripts` entries in `strimz-backend/package.json` and `strimz-client/package.json` let the packages that need them (ffmpeg-static, node-datachannel, utp-native, esbuild…) download or build their binaries.
 
 ### Environment variables
 
@@ -128,9 +139,9 @@ PROXYCHECKIO_KEY=
 npm run dev
 ```
 
-This starts the Vite dev server and Electron, which launches the backend.
+This compiles the backend into `strimz-backend/dist`, then starts the Vite dev server and Electron, which launches the backend.
 
-> 💡 After changing backend code, rebuild it with `npm run build:backend` (or `npm run build` inside `strimz-backend`) — the app runs the compiled `dist`, not the TypeScript source.
+> 💡 The app runs the compiled backend, not the TypeScript source: after changing backend code, restart `npm run dev` (or run `npm run build:backend`).
 
 ### Build an installer
 
