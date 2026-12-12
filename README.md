@@ -27,6 +27,7 @@ Built with **Electron**, **React** and **Node.js** (WebTorrent), with subtitles,
 ### 📺 Cast to a TV
 - Finds **Chromecast** devices (including Google TVs with Chromecast built-in) on your network
 - Cast from the player and control playback, seeking, volume and mute from Strimz
+- **Subtitles on the TV**, with the player's delay, sync, color, background, font and size; showing, hiding and restyling them applies while the movie plays
 - Movies the TV can't play are **converted on the fly**: 4K → 1080p H.264 (HDR tone-mapped to SDR), 5.1 AAC/DTS/TrueHD → Dolby AC3 5.1, and formats like AVI are converted; the casting screen says when a movie is being converted
 - Uses the graphics card for encoding when it can (NVENC, Quick Sync, AMF), otherwise x264
 - Remembers what each TV needed, so the next movie of the same kind starts faster
