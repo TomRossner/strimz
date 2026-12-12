@@ -34,7 +34,15 @@ export type SyncResult = {
     halves: [number, number];
     /** Whether that is enough to trust it */
     isConfident: boolean;
+    /**
+     * The best timing at each speed tried, trusted or not (findTiming): two stretches finding the
+     * same one on their own trust it, where each alone couldn't (a stretch with music in one half,
+     * or subtitles timed loosely, half a second either way)
+     */
+    candidates?: SyncCandidate[];
 };
+
+export type SyncCandidate = { rate: number; delay: number; confidence: number };
 
 /** Each half of the stretch must find a delay this close to the whole one */
 const MAX_HALF_DISAGREEMENT_SECONDS = 0.5;
@@ -361,18 +369,33 @@ export const findTiming = (
     fastRates: number[] = FAST_RATES,
 ): SyncResult => {
     const atSpeed = findDelay(speech, windowStart, cues, maxShift);
-    if (atSpeed.isConfident) return atSpeed;
+    const candidates: SyncCandidate[] = [{ rate: 1, delay: atSpeed.delay, confidence: atSpeed.confidence }];
+    if (atSpeed.isConfident) return { ...atSpeed, candidates };
 
     let best = atSpeed;
     for (const rate of fastRates) {
         const scaled = cues.map((cue) => ({ start: cue.start / rate, end: cue.end / rate }));
         const result = findDelay(speech, windowStart, scaled, maxShift);
+        const delay = Math.round(result.delay * rate * 1000) / 1000;
+        candidates.push({ rate, delay, confidence: result.confidence });
         if (!result.isConfident || result.confidence < atSpeed.confidence + MIN_SPEED_GAIN) continue;
         if (best.isConfident && result.confidence <= best.confidence) continue;
-        best = { ...result, rate, delay: Math.round(result.delay * rate * 1000) / 1000 };
+        best = { ...result, rate, delay };
     }
-    return best;
+    return { ...best, candidates };
 };
+
+/**
+ * How a timing is confirmed on another stretch. By how well it fits there, not by its halves:
+ * searched only a few seconds around, wrong timings that land near it fit poorly (at most 0.14,
+ * tried on a movie with 21 wrong timings at 11 stretches), and two of them had agreeing halves;
+ * the right one fit 0.15 to 0.3 everywhere, with halves that disagreed at a quarter of them
+ * (subtitles timed half a second either way). A line or two off is allowed for the same reason.
+ */
+const CONFIRM_MIN_FIT = 0.15;
+const CONFIRM_TOLERANCE_SECONDS = 1.5;
+/** The slowest drift a timing with no speed change can still have (24 against 23.976 fps) */
+const SLOW_DRIFT = 0.0011;
 
 /**
  * Whether a timing found on one stretch also fits the speech heard on another: the cues, put at
@@ -384,11 +407,21 @@ export const confirmsTiming = (
     windowStart: number,
     cues: SyncCue[],
     timing: { delay: number; rate: number },
-    { maxShift = 5, tolerance = 1 } = {},
+    { maxShift = 5, tolerance = CONFIRM_TOLERANCE_SECONDS, minFit = CONFIRM_MIN_FIT, distance = 0 } = {},
 ) => {
+    // A timing found with no speed change may still drift slowly (film against NTSC speed, a
+    // second every 15 minutes): the farther away, the more room for that
+    tolerance += timing.rate === 1 ? distance * SLOW_DRIFT : 0;
     const atSpeed = cues.map((cue) => ({ start: (cue.start - timing.delay) / timing.rate, end: (cue.end - timing.delay) / timing.rate }));
-    const near = findDelay(speech, windowStart, atSpeed, maxShift, DRIFT_CHECK_TRUST);
-    return { ...near, isConfirmed: near.isConfident && Math.abs(near.delay) <= tolerance };
+    const near = findDelay(speech, windowStart, atSpeed, maxShift);
+    if (near.confidence >= minFit && Math.abs(near.delay) <= tolerance) return { ...near, isConfirmed: true, how: 'fits there' };
+    // Or this stretch, searched as widely as any (all ±5 minutes), finds that timing best on its
+    // own: weak subtitles (a loose translation) fit poorly everywhere, yet their best delay is
+    // the right one. A chance match lands within the tolerance of it once in 200 searches.
+    const scaled = cues.map((cue) => ({ start: cue.start / timing.rate, end: cue.end / timing.rate }));
+    const own = findDelay(speech, windowStart, scaled, SYNC_MAX_SHIFT_SECONDS);
+    const ownDelay = own.delay * timing.rate;
+    return { ...near, isConfirmed: Math.abs(ownDelay - timing.delay) <= tolerance, how: `its own best is ${Math.round(ownDelay * 100) / 100}s (fit ${own.confidence})` };
 };
 
 /**
@@ -411,4 +444,241 @@ export const rateFromTwoStretches = (
     // Through the first stretch's middle: t * rate + delay = t + first.delay there
     const delay = first.at + first.delay - first.at * rate;
     return { rate, delay: Math.round(delay * 1000) / 1000 };
+};
+
+/** The delays tried: subtitles from a release with a longer or shorter intro can be minutes off */
+export const SYNC_MAX_SHIFT_SECONDS = 300;
+/** How far the second stretch, checking for drift, is from the first */
+const SYNC_DRIFT_DISTANCE_SECONDS = 1800;
+/** How far from the first stretch's delay the second one is searched (0.25% drift over that distance) */
+const SYNC_DRIFT_SEARCH_SECONDS = 5;
+/** Two stretches whose delays are this close (and that each fit this well) confirm each other */
+const SYNC_AGREE_SECONDS = 1.5;
+const SYNC_AGREE_MIN_FIT = 0.15;
+/**
+ * The least two agreeing stretches may each fit, when a third confirms them: with no speed change,
+ * and with one (each speed tried is another chance for subtitles of another movie to agree)
+ */
+const minAgreeFit = (rate: number) => (rate === 1 ? 0.1 : SYNC_AGREE_MIN_FIT);
+/**
+ * A stretch fitting this well with both halves agreeing is trusted on its own; one fitting less
+ * well (subtitles of another movie did, once, at 0.2) is confirmed on another stretch first
+ */
+const SYNC_ALONE_MIN_FIT = 0.3;
+/** Other stretches asked to confirm a timing, at most */
+const CONFIRM_TRIES = 2;
+/** Fewer lines than this near a stretch can't tell a delay */
+const MIN_LINES_PER_STRETCH = 15;
+/** Less speech audio than this (a minute, in 10ms frames) can't either */
+const MIN_SPEECH_FRAMES = 60 * 100;
+
+type TriedStretch = { start: number; result: SyncResult };
+
+/**
+ * Two stretches (this one and one tried before it) whose timings at the same speed agree: the
+ * same delay, each fitting well enough. The earlier one tried is the nearest to the user.
+ */
+const findAgreement = (tried: TriedStretch[], current: TriedStretch) => {
+    const timingsOf = (result: SyncResult): SyncCandidate[] => result.candidates
+        ?? [{ rate: result.rate, delay: result.delay, confidence: result.confidence }];
+    for (const other of tried) {
+        for (const earlier of timingsOf(other.result)) {
+            if (earlier.confidence < minAgreeFit(earlier.rate)) continue;
+            const later = timingsOf(current.result).find((timing) => timing.rate === earlier.rate
+                && timing.confidence >= minAgreeFit(timing.rate)
+                && Math.abs(timing.delay - earlier.delay) <= SYNC_AGREE_SECONDS);
+            if (later) {
+                return {
+                    earlier: { start: other.start, timing: earlier },
+                    later: { start: current.start, timing: later },
+                };
+            }
+        }
+    }
+    return null;
+};
+
+/** A timing as the player gets it: without the candidates it was chosen from */
+export const publicResult = ({ candidates: _candidates, ...result }: SyncResult) => result;
+
+export type SyncPlan = {
+    /** The stretches to try, nearest to the user first */
+    starts: number[];
+    /** Each stretch's length, in seconds */
+    length: number;
+    /** The latest a stretch can start (the movie's end) */
+    latestStart: number;
+    cues: SyncCue[];
+    /** The speeds subtitles can run at against this movie (speedsFor) */
+    speeds: { all: number[]; fast: number[] };
+    /** Whether the stretch from `start` can be heard (a torrent has it) */
+    canRead: (start: number) => boolean;
+};
+
+export type SyncOutcome =
+    | { status: 'found'; timing: Omit<SyncResult, 'candidates'> }
+    | { status: 'failed'; error: string; result: Omit<SyncResult, 'candidates'> | null }
+    | { status: 'gone' };
+
+/**
+ * The timing that lines the subtitles up with the movie, from the speech of the stretches in
+ * `plan` (see the subsync route): the first stretch that tells on its own, or two that agree,
+ * a speed change confirmed on a stretch half an hour away, and for no speed change, a check for
+ * slow drift there. `hearSpeech` hears a stretch (detectSpeech); `isGone` stops once the player
+ * no longer waits.
+ */
+export const syncTiming = async (
+    plan: SyncPlan,
+    hearSpeech: (start: number) => Promise<Uint8Array>,
+    isGone: () => boolean = () => false,
+    log: (message: string) => void = console.log,
+): Promise<SyncOutcome> => {
+    const { starts, length, latestStart, cues, speeds, canRead } = plan;
+    // A stretch is heard once per sync, even when the checks ask for it again
+    const heard = new Map<number, Promise<Uint8Array>>();
+    const readSpeech = (start: number) => {
+        if (!heard.has(start)) heard.set(start, hearSpeech(start));
+        return heard.get(start)!;
+    };
+
+    // Lines that could meet a stretch with any of the timings tried (PAL speeds included)
+    const cuesNear = (start: number) => cues.filter((cue) => cue.end > start * 0.95 - SYNC_MAX_SHIFT_SECONDS
+        && cue.start < (start + length) * 1.05 + SYNC_MAX_SHIFT_SECONDS);
+
+    /**
+     * Whether a timing found on the stretch at `start` also fits the movie elsewhere (half an
+     * hour away if the movie is long enough, else nearer), on another stretch than `used` (those
+     * that found it): true if one of up to two confirms it, false if they don't, null when there
+     * is no other stretch with enough lines to tell.
+     */
+    const confirmElsewhere = async (start: number, timing: SyncResult, used: number[], what: 'speed' | 'delay' | 'agreement'): Promise<boolean | null> => {
+        // A speed change shows best far away (it moves the delay by seconds a minute); a delay
+        // is best confirmed near, where slow drift has moved it least
+        const far = [start - SYNC_DRIFT_DISTANCE_SECONDS, start + SYNC_DRIFT_DISTANCE_SECONDS];
+        const near = [start + length, start - length, start + 2 * length, start - 2 * length];
+        const others = (what === 'speed' ? [...far, ...near] : [...near, ...far])
+            .filter((other) => !used.includes(other) && other >= 0 && other <= latestStart && cuesNear(other).length >= MIN_LINES_PER_STRETCH && canRead(other));
+        let confirmed: boolean | null = null;
+        for (const other of others.slice(0, CONFIRM_TRIES)) {
+            try {
+                const speech = await readSpeech(other);
+                if (speech.length < MIN_SPEECH_FRAMES) continue;
+                const check = confirmsTiming(speech, other, cuesNear(other), timing, { distance: Math.abs(other - start) });
+                log(`[subsync] ${what} check ${other.toFixed(0)}s: ${check.isConfirmed ? 'confirmed' : 'rejected'} (off by ${check.delay}s, fit ${check.confidence}; ${check.how})`);
+                if (check.isConfirmed) return true;
+                confirmed = false;
+            } catch (error) {
+                console.warn(`[subsync] ${what} check failed:`, error);
+            }
+        }
+        return confirmed;
+    };
+
+    let lastResult: SyncResult | null = null;
+    // Nothing near the user downloaded yet: said right away, instead of waiting for it
+    let lastError = starts.length ? 'Too few subtitle lines around here' : 'Not enough of the movie could be heard yet';
+    let found: { start: number; result: SyncResult } | null = null;
+    const tried: TriedStretch[] = [];
+    for (const start of starts) {
+        const nearby = cuesNear(start);
+        if (nearby.length < MIN_LINES_PER_STRETCH) continue;
+
+        let speech: Uint8Array;
+        try {
+            speech = await readSpeech(start);
+        } catch (error) {
+            // One stretch that can't be read (a hole the estimate missed) leaves the others
+            console.warn(`[subsync] Couldn't read ${start.toFixed(0)}s+${length}s:`, error);
+            lastError = 'Not enough of the movie could be heard yet';
+            continue;
+        }
+        if (isGone()) return { status: 'gone' };
+        if (speech.length < MIN_SPEECH_FRAMES) {
+            lastError = 'Not enough of the movie could be heard yet';
+            continue;
+        }
+
+        const result = findTiming(speech, start, nearby, SYNC_MAX_SHIFT_SECONDS, speeds.fast);
+        log(`[subsync] ${start.toFixed(0)}s+${length}s: delay ${result.delay}s, rate ${result.rate}, fit ${result.confidence}, halves ${result.halves.join(' / ')}`);
+        if (result.isConfident && (result.rate !== 1 || result.confidence < SYNC_ALONE_MIN_FIT)) {
+            // Subtitles timed for another speed drift by seconds a minute, and a weak fit can be
+            // chance: that timing must fit another part of the movie too
+            const confirmed = await confirmElsewhere(start, result, [start], result.rate !== 1 ? 'speed' : 'delay');
+            if (isGone()) return { status: 'gone' };
+            if (confirmed === false) {
+                tried.push({ start, result: { ...result, isConfident: false } });
+                lastResult = { ...result, isConfident: false };
+                lastError = 'No delay clearly fits';
+                continue;
+            }
+        }
+        if (result.isConfident) {
+            found = { start, result };
+            break;
+        }
+        // Two stretches finding the same timing on their own: as telling as two halves of one
+        // agreeing (a stretch with little clear dialogue in one half fails that, and so do
+        // subtitles timed half a second either way). At any speed tried, not only each one's
+        // best: a stretch whose speed change isn't trusted on its own leaves the plain timing
+        // as its best. The one nearest to the user is kept.
+        const agreement = findAgreement(tried, { start, result });
+        if (agreement) {
+            const { earlier, later } = agreement;
+            log(`[subsync] stretches ${earlier.start.toFixed(0)}s and ${later.start.toFixed(0)}s agree: delay ${earlier.timing.delay}s / ${later.timing.delay}s, rate ${earlier.timing.rate}, fit ${earlier.timing.confidence} / ${later.timing.confidence}`);
+            const agreed: SyncResult = {
+                ...earlier.timing,
+                halves: [earlier.timing.delay, later.timing.delay],
+                isConfident: true,
+            };
+            // Two stretches can agree by chance (subtitles of another movie did, on weak fits): a
+            // third must confirm it. With none to ask, only two that each fit well are trusted.
+            const confirmed = await confirmElsewhere(earlier.start, agreed, [earlier.start, later.start], 'agreement');
+            if (isGone()) return { status: 'gone' };
+            const fitsWell = Math.min(earlier.timing.confidence, later.timing.confidence) >= SYNC_AGREE_MIN_FIT;
+            if (confirmed === true || (confirmed === null && fitsWell)) {
+                found = { start: earlier.start, result: agreed };
+                break;
+            }
+        }
+        tried.push({ start, result });
+        lastResult = result;
+        lastError = 'No delay clearly fits';
+    }
+    if (!found) return { status: 'failed', error: lastError, result: lastResult && publicResult(lastResult) };
+
+    // Subtitles a little faster or slower than the movie (23.976 against 24 fps: a second
+    // every 15 minutes) fit one stretch with a single delay and drift off elsewhere. A
+    // stretch half an hour away (earlier: a torrent has it) tells: its delay differs.
+    const { start, result } = found;
+    if (result.rate === 1) {
+        const others = [start - SYNC_DRIFT_DISTANCE_SECONDS, start + SYNC_DRIFT_DISTANCE_SECONDS]
+            .filter((otherStart) => otherStart >= 0 && otherStart <= latestStart && canRead(otherStart));
+        for (const otherStart of others) {
+            // Only near the delay found here: drift moves it by seconds at most, and a narrow
+            // search leaves no room for a chance match minutes away
+            const otherCues = cuesNear(otherStart).map((cue) => ({ start: cue.start - result.delay, end: cue.end - result.delay }));
+            if (otherCues.length < MIN_LINES_PER_STRETCH) continue;
+            try {
+                const speech = await readSpeech(otherStart);
+                if (isGone()) return { status: 'gone' };
+                const near = findDelay(speech, otherStart, otherCues, SYNC_DRIFT_SEARCH_SECONDS, DRIFT_CHECK_TRUST);
+                const otherDelay = near.delay + result.delay;
+                const timing = near.isConfident
+                    ? rateFromTwoStretches(
+                        { at: start + length / 2, delay: result.delay },
+                        { at: otherStart + length / 2, delay: otherDelay },
+                        speeds.all,
+                    )
+                    : null;
+                log(`[subsync] drift check ${otherStart.toFixed(0)}s: delay ${otherDelay.toFixed(2)}s (${near.isConfident ? 'trusted' : 'not trusted'}, fit ${near.confidence}, halves ${near.halves.map((h) => (h + result.delay).toFixed(2)).join(' / ')}) => rate ${timing?.rate ?? '-'}`);
+                if (!near.isConfident) continue;
+                if (timing && timing.rate !== 1) return { status: 'found', timing: { ...publicResult(result), ...timing } };
+                break;
+            } catch (error) {
+                // Not knowing about drift still leaves the delay found here
+                console.warn('[subsync] Drift check failed:', error);
+            }
+        }
+    }
+    return { status: 'found', timing: publicResult(result) };
 };

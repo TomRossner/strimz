@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { findStreamStart, isTranscodeAvailable, probeMedia, startTranscode } from '../utils/transcode.js';
-import { channelLayoutOf, confirmsTiming, detectSpeech, DRIFT_CHECK_TRUST, findDelay, findTiming, rateFromTwoStretches, speedsFor, SyncResult } from '../utils/subsync.js';
+import { channelLayoutOf, detectSpeech, speedsFor, syncTiming } from '../utils/subsync.js';
 import { videoOnDisk } from './stream.controller.js';
 
 /**
@@ -131,16 +131,7 @@ export const transcodeStream = async (req: Request, res: Response) => {
 
 /** How much of the movie is listened to: enough dialogue for a clear match, read in seconds */
 const SYNC_WINDOW_SECONDS = 600;
-/** The delays tried: subtitles from a release with a longer or shorter intro can be minutes off */
-const SYNC_MAX_SHIFT_SECONDS = 300;
 const MAX_SYNC_CUES = 20000;
-/** How far the second stretch, checking for drift, is from the first */
-const SYNC_DRIFT_DISTANCE_SECONDS = 1800;
-/** How far from the first stretch's delay the second one is searched (0.25% drift over that distance) */
-const SYNC_DRIFT_SEARCH_SECONDS = 5;
-/** Two stretches whose delays are this close (and that each fit this well) confirm each other */
-const SYNC_AGREE_SECONDS = 1.5;
-const SYNC_AGREE_MIN_FIT = 0.15;
 /**
  * Where a time is in the file is estimated from the average bitrate; busy scenes take more bytes
  * than quiet ones, so a stretch counts as downloaded only with this much more around it (a share
@@ -151,11 +142,6 @@ const SYNC_BYTE_MARGIN_MIN_SECONDS = 60;
 /** How far back the stretch moves, at most, to stay in what the torrent has */
 const SYNC_SLIDE_STEP_SECONDS = 30;
 
-/**
- * POST /api/stream/subsync { src, at, cues: [[start, end], ...] }: { delay, rate, confidence } to
- * line the subtitles up with the movie (subtitle time = movie time * rate + delay), from the speech heard around `at` (mostly before it: the part
- * a torrent already has). 422 when no delay clearly fits.
- */
 export const syncSubtitles = async (req: Request, res: Response) => {
     const stream = ownStreamUrl(req.body?.src);
     if (!stream) return res.status(400).json({ error: 'Invalid source' });
@@ -220,128 +206,16 @@ export const syncSubtitles = async (req: Request, res: Response) => {
         if (!res.writableFinished) isGone = true;
     });
 
-    // Lines that could meet a stretch with any of the timings tried (PAL speeds included)
-    const cuesNear = (start: number) => cues.filter((cue) => cue.end > start * 0.95 - SYNC_MAX_SHIFT_SECONDS
-        && cue.start < (start + length) * 1.05 + SYNC_MAX_SHIFT_SECONDS);
-
-    /**
-     * Whether a speed change found on the stretch at `start` also fits a stretch elsewhere (half
-     * an hour away if the movie is long enough, else the next one): true or false, or null when
-     * there is no other stretch with enough lines to tell.
-     */
-    const confirmSpeedChange = async (start: number, timing: SyncResult): Promise<boolean | null> => {
-        const others = [start - SYNC_DRIFT_DISTANCE_SECONDS, start + SYNC_DRIFT_DISTANCE_SECONDS, start + length, start - length]
-            .filter((other) => other >= 0 && other <= latestStart && cuesNear(other).length >= 15 && isDownloaded(other));
-        const other = others[0];
-        if (other === undefined) return null;
-        try {
-            const speech = await detectSpeech(source, other, length, audio, layout);
-            if (speech.length < 60 * 100) return null;
-            const check = confirmsTiming(speech, other, cuesNear(other), timing);
-            console.log(`[subsync] speed check ${other.toFixed(0)}s: ${check.isConfirmed ? 'confirmed' : 'rejected'} (off by ${check.delay}s, fit ${check.confidence})`);
-            return check.isConfirmed;
-        } catch (error) {
-            console.warn('[subsync] Speed check failed:', error);
-            return null;
-        }
-    };
-
-    let lastResult: SyncResult | null = null;
-    // Nothing near the user downloaded yet: said right away, instead of waiting for it
-    let lastError = starts.length ? 'Too few subtitle lines around here' : 'Not enough of the movie could be heard yet';
+    console.log(`[subsync] ${layout} audio, ${probe.fps ?? 'unknown'} fps`);
     try {
-        let found: { start: number; result: SyncResult } | null = null;
-        const tried: { start: number; result: SyncResult }[] = [];
-        for (const start of starts) {
-            const nearby = cuesNear(start);
-            if (nearby.length < 15) continue;
-
-            let speech: Uint8Array;
-            try {
-                speech = await detectSpeech(source, start, length, audio, layout);
-            } catch (error) {
-                // One stretch that can't be read (a hole the estimate missed) leaves the others
-                console.warn(`[subsync] Couldn't read ${start.toFixed(0)}s+${length}s:`, error);
-                lastError = 'Not enough of the movie could be heard yet';
-                continue;
-            }
-            if (isGone) return;
-            if (speech.length < 60 * 100) {
-                lastError = 'Not enough of the movie could be heard yet';
-                continue;
-            }
-
-            const result = findTiming(speech, start, nearby, SYNC_MAX_SHIFT_SECONDS, speeds.fast);
-            console.log(`[subsync] ${layout} ${start.toFixed(0)}s+${length}s: delay ${result.delay}s, rate ${result.rate}, fit ${result.confidence}, halves ${result.halves.join(' / ')}`);
-            if (result.isConfident && result.rate !== 1) {
-                // Subtitles timed for another speed drift by seconds a minute: that timing must
-                // fit another part of the movie too, or it was a chance match on this stretch
-                const confirmed = await confirmSpeedChange(start, result);
-                if (isGone) return;
-                if (confirmed === false) {
-                    tried.push({ start, result: { ...result, isConfident: false } });
-                    lastResult = { ...result, isConfident: false };
-                    lastError = 'No delay clearly fits';
-                    continue;
-                }
-            }
-            if (result.isConfident) {
-                found = { start, result };
-                break;
-            }
-            // Two stretches finding the same timing on their own: as telling as two halves of one
-            // agreeing (a stretch with little clear dialogue in one half fails that). The one
-            // nearest to the user is kept.
-            const agreeing = tried.find(({ result: other }) => other.rate === result.rate
-                && Math.abs(other.delay - result.delay) <= SYNC_AGREE_SECONDS
-                && other.confidence >= SYNC_AGREE_MIN_FIT
-                && result.confidence >= SYNC_AGREE_MIN_FIT);
-            if (agreeing) {
-                console.log(`[subsync] stretches ${agreeing.start.toFixed(0)}s and ${start.toFixed(0)}s agree`);
-                found = { start: agreeing.start, result: { ...agreeing.result, isConfident: true } };
-                break;
-            }
-            tried.push({ start, result });
-            lastResult = result;
-            lastError = 'No delay clearly fits';
-        }
-        if (!found) return res.status(422).json({ error: lastError, ...lastResult });
-
-        // Subtitles a little faster or slower than the movie (23.976 against 24 fps: a second
-        // every 15 minutes) fit one stretch with a single delay and drift off elsewhere. A
-        // stretch half an hour away (earlier: a torrent has it) tells: its delay differs.
-        const { start, result } = found;
-        if (result.rate === 1) {
-            const candidates = [start - SYNC_DRIFT_DISTANCE_SECONDS, start + SYNC_DRIFT_DISTANCE_SECONDS]
-                .filter((otherStart) => otherStart >= 0 && otherStart <= latestStart && isDownloaded(otherStart));
-            for (const otherStart of candidates) {
-                // Only near the delay found here: drift moves it by seconds at most, and a narrow
-                // search leaves no room for a chance match minutes away
-                const otherCues = cuesNear(otherStart).map((cue) => ({ start: cue.start - result.delay, end: cue.end - result.delay }));
-                if (otherCues.length < 15) continue;
-                try {
-                    const speech = await detectSpeech(source, otherStart, length, audio, layout);
-                    if (isGone) return;
-                    const near = findDelay(speech, otherStart, otherCues, SYNC_DRIFT_SEARCH_SECONDS, DRIFT_CHECK_TRUST);
-                    const otherDelay = near.delay + result.delay;
-                    const timing = near.isConfident
-                        ? rateFromTwoStretches(
-                            { at: start + length / 2, delay: result.delay },
-                            { at: otherStart + length / 2, delay: otherDelay },
-                            speeds.all,
-                        )
-                        : null;
-                    console.log(`[subsync] drift check ${otherStart.toFixed(0)}s: delay ${otherDelay.toFixed(2)}s (${near.isConfident ? 'trusted' : 'not trusted'}, fit ${near.confidence}, halves ${near.halves.map((h) => (h + result.delay).toFixed(2)).join(' / ')}) => rate ${timing?.rate ?? '-'}`);
-                    if (!near.isConfident) continue;
-                    if (timing && timing.rate !== 1) return res.status(200).json({ ...result, ...timing });
-                    break;
-                } catch (error) {
-                    // Not knowing about drift still leaves the delay found here
-                    console.warn('[subsync] Drift check failed:', error);
-                }
-            }
-        }
-        return res.status(200).json(result);
+        const outcome = await syncTiming(
+            { starts, length, latestStart, cues, speeds, canRead: (start) => isDownloaded(start) },
+            (start) => detectSpeech(source, start, length, audio, layout),
+            () => isGone,
+        );
+        if (outcome.status === 'gone') return;
+        if (outcome.status === 'failed') return res.status(422).json({ error: outcome.error, ...outcome.result });
+        return res.status(200).json(outcome.timing);
     } catch (error) {
         console.error('[subsync] Failed:', error);
         return res.status(502).json({ error: 'The audio could not be read' });
