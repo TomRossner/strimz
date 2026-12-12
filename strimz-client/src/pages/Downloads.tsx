@@ -7,10 +7,10 @@ import Page from '@/components/Page';
 import PageDescription from '@/components/PageDescription';
 import PageTitle from '@/components/PageTitle';
 import { addNewTorrent, deleteDownload, pauseDownload, playTorrent, restoreTorrent, resumeDownload, stopSeeding } from '@/services/movies';
-import { updateDownloadCompletion, removeDownloadInfo, updateDownloadProgress, validateDownloadsCache, rememberDownloadFolder, cacheEntryMatchesFolder } from '@/utils/downloadsCache';
+import { updateDownloadCompletion, removeDownloadInfo, updateDownloadProgress, validateDownloadsCache, rememberDownloadFolder, cacheEntryMatchesFolder, forgetDownloadsMissingFromDisk } from '@/utils/downloadsCache';
 import { selectCompleted, selectDownloads, selectDownloadedFiles, selectPendingDownloads, selectHasLoadedDownloads } from '@/store/downloads/downloads.selectors';
 import { TorrentErrorEvent, TorrentStatus, TorrentStatusEvent, describeStatus } from '@/utils/torrentStatus';
-import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync, updateDownloadStatus } from '@/store/downloads/downloads.slice';
+import { setCompleted, fetchDownloadedFilesAsync, removeDownload, removeDownloadedFile, fetchAllDownloadsAsync, updateDownloadStatus, DownloadedFile } from '@/store/downloads/downloads.slice';
 import { getDownloadsCache, getSavedPosters, lookupSavedPoster, saveDownloadPoster, updateCachedPoster, CachedDownloadInfo } from '@/utils/downloadsCache';
 import { findPosterForRelease } from '@/utils/downloadPoster';
 import { getLibrarySnapshot, removeHistoryForDownload } from '@/services/library';
@@ -194,17 +194,40 @@ const DownloadsPage = () => {
         return () => window.removeEventListener('scroll', handleBackToTopButton);
     }, []);
 
+    // What this visit read, to forget the downloads deleted outside the app: undefined while it
+    // loads, null if it couldn't be read (then nothing is forgotten)
+    const [backendHashes, setBackendHashes] = useState<Set<string> | null | undefined>(undefined);
+    const [diskFiles, setDiskFiles] = useState<DownloadedFile[] | null | undefined>(undefined);
+    // Both were read, and the downloads no longer on disk were forgotten
+    const [hasCheckedDisk, setHasCheckedDisk] = useState(false);
+
     // The backend's current list, with the torrents still looking for peers
     useEffect(() => {
-        dispatch(fetchAllDownloadsAsync());
+        dispatch(fetchAllDownloadsAsync())
+            .unwrap()
+            .then(({ downloads, pending }) => setBackendHashes(new Set([...downloads, ...pending].map((d) => d.hash.toLowerCase()))))
+            .catch(() => setBackendHashes(null));
     }, [dispatch]);
 
     // Fetch downloaded files when component mounts or settings change
     useEffect(() => {
         if (settings.downloadsFolderPath) {
-            dispatch(fetchDownloadedFilesAsync(settings.downloadsFolderPath));
+            dispatch(fetchDownloadedFilesAsync(settings.downloadsFolderPath))
+                .unwrap()
+                .then((files: DownloadedFile[]) => setDiskFiles(files))
+                .catch(() => setDiskFiles(null));
         }
     }, [settings.downloadsFolderPath, dispatch]);
+
+    // Folders deleted outside the app (in Explorer): their downloads are forgotten, so they leave
+    // the list and aren't handed back to the backend below. Those it is running stay.
+    useEffect(() => {
+        if (diskFiles === undefined || backendHashes === undefined) return;
+        if (diskFiles && backendHashes && forgetDownloadsMissingFromDisk(diskFiles, backendHashes).length > 0) {
+            setCacheValidationVersion((prev) => prev + 1);
+        }
+        setHasCheckedDisk(true);
+    }, [diskFiles, backendHashes]);
 
     // Track which torrents we've attempted to restore (persists across component re-renders)
     const restoredTorrentsRef = useRef<Set<string>>(new Set());
@@ -213,7 +236,8 @@ const DownloadsPage = () => {
 
     // Restore in-progress downloads to client on mount (only once per app session)
     useEffect(() => {
-        if (!socket?.id || !settings.downloadsFolderPath) {
+        // Once the downloads deleted outside the app are forgotten: they aren't restored
+        if (!socket?.id || !settings.downloadsFolderPath || !hasCheckedDisk) {
             return;
         }
         
@@ -353,7 +377,7 @@ const DownloadsPage = () => {
         // This persists across component unmounts/remounts and prevents duplicate restore attempts
         // We check isLoading as a guard but don't include it in deps to avoid re-triggering
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [socket?.id, settings.downloadsFolderPath]);
+    }, [socket?.id, settings.downloadsFolderPath, hasCheckedDisk]);
 
     // Sync cache with backend data when backend data arrives
     useEffect(() => {
@@ -551,7 +575,7 @@ const DownloadsPage = () => {
             const isCompleted = cachedInfo.isCompleted ?? false;
             // Only while the backend's list (or the restore) hasn't arrived: once it has, an
             // incomplete download it doesn't know is stopped, and can be retried or deleted
-            const isWaitingForBackend = !hasLoadedDownloads || isRestoring;
+            const isWaitingForBackend = !hasLoadedDownloads || isRestoring || !hasCheckedDisk;
             const isPendingVerification = !isCompleted && isWaitingForBackend;
             const isStopped = !isCompleted && !isWaitingForBackend;
 
@@ -673,7 +697,7 @@ const DownloadsPage = () => {
 
         return { uncompletedDownloads: uncompleted, completedDownloads: completedList };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [downloads, pendingDownloads, downloadedFiles, cacheValidationVersion, hasLoadedDownloads, isRestoring, liveStatuses]); // Recalculates when downloads, downloadedFiles, or cache validation changes
+    }, [downloads, pendingDownloads, downloadedFiles, cacheValidationVersion, hasLoadedDownloads, isRestoring, hasCheckedDisk, liveStatuses]); // Recalculates when downloads, downloadedFiles, or cache validation changes
 
     // Filter downloads based on search query
     const filteredUncompletedDownloads = useMemo(() => {

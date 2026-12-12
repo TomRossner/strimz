@@ -238,7 +238,43 @@ export const removeDownloadInfo = (hash: string) => {
     localStorage.setItem(DOWNLOADS_CACHE_KEY, JSON.stringify(cache));
 };
 
-export const getDownloadInfoByPath = (filePath: string, downloadsDir: string): CachedDownloadInfo | null => {
+/**
+ * Forgets the downloads whose files were deleted outside the app: none of the video files found in
+ * the downloads folder is in their folder (or, for a single-file torrent, is their file). Only
+ * downloads that had files: finished, or with something downloaded, or with a known folder. One
+ * that never got that far has nothing on disk to find, and stays (it can be tried again).
+ * @param files The video files in the downloads folder, read just now
+ * @param keepHashes Downloads the backend has loaded: they're still going
+ * @returns The hashes forgotten
+ */
+export const forgetDownloadsMissingFromDisk = (
+    files: Array<{ path: string }>,
+    keepHashes: Set<string>
+): string[] => {
+    const cache = getDownloadsCache();
+    const onDisk = files.map((file) => file.path.split(/[/\\]/).filter(Boolean));
+    const forgotten: string[] = [];
+
+    for (const [key, info] of Object.entries(cache)) {
+        if (keepHashes.has(key) || (info.hash && keepHashes.has(info.hash.toLowerCase()))) continue;
+        const hadFiles = info.isCompleted || !!info.name || (info.progress ?? 0) > 0;
+        if (!hadFiles) continue;
+
+        const isOnDisk = onDisk.some((parts) => (
+            parts.slice(0, -1).some((folder) => cacheEntryMatchesFolder(info, folder))
+            || (!!info.name && parts[parts.length - 1] === info.name)
+        ));
+        if (isOnDisk) continue;
+
+        delete cache[key];
+        forgotten.push(key);
+    }
+
+    if (forgotten.length > 0) localStorage.setItem(DOWNLOADS_CACHE_KEY, JSON.stringify(cache));
+    return forgotten;
+};
+
+export const getDownloadInfoByPath =(filePath: string, downloadsDir: string): CachedDownloadInfo | null => {
     const cache = getDownloadsCache();
     // Find download info by matching file path patterns
     // This is a simple implementation - you might need to refine based on your file naming conventions
