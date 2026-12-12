@@ -19,6 +19,8 @@ export type ConvertedSource = {
 const sources = new Map<string, string | ConvertedSource>();
 /** The conversion running for each token: a new request for it replaces it (only one is watched) */
 const running = new Map<string, ChildProcess>();
+/** Token -> the movie's subtitles as WebVTT, made when the TV asks (for one of its tracks) */
+const subtitleSources = new Map<string, (track: number) => string | null>();
 
 let server: http.Server | null = null;
 let listening: Promise<number> | null = null;
@@ -29,8 +31,13 @@ export const addSource = (source: string | ConvertedSource) => {
     return token;
 };
 
+export const setSubtitleSource = (token: string, source: (track: number) => string | null) => {
+    subtitleSources.set(token, source);
+};
+
 export const removeSource = (token: string) => {
     sources.delete(token);
+    subtitleSources.delete(token);
     running.get(token)?.kill('SIGKILL');
     running.delete(token);
 };
@@ -46,6 +53,17 @@ const handle = (req: http.IncomingMessage, res: http.ServerResponse) => {
     if (req.method === 'OPTIONS') {
         res.writeHead(204, { ...CORS_HEADERS, 'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS' });
         return res.end();
+    }
+
+    const subtitles = req.url?.match(/^\/cast\/([0-9a-f]{32})\/subtitles\/(\d{1,3})\.vtt(?:\?.*)?$/);
+    if (subtitles) {
+        const vtt = subtitleSources.get(subtitles[1])?.(Number(subtitles[2]));
+        if (vtt === undefined || vtt === null || (req.method !== 'GET' && req.method !== 'HEAD')) {
+            res.writeHead(404, CORS_HEADERS);
+            return res.end();
+        }
+        res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(req.method === 'HEAD' ? undefined : vtt);
     }
 
     const match = req.url?.match(/^\/cast\/([0-9a-f]{32})\/media(?:\?.*)?$/);

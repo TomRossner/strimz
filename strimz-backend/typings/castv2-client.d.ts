@@ -39,6 +39,8 @@ declare module 'castv2-client' {
     export class DefaultMediaReceiver extends EventEmitter {
         static APP_ID: string;
         session: { sessionId: string } | null;
+        /** The media channel: any request about the current movie (EDIT_TRACKS_INFO...) */
+        media: { sessionRequest(data: Record<string, unknown>, callback: Callback<MediaStatus>): void };
         load(media: Record<string, unknown>, options: LoadOptions, callback: Callback<MediaStatus>): void;
         play(callback?: Callback<MediaStatus>): void;
         pause(callback?: Callback<MediaStatus>): void;

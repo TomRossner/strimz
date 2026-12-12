@@ -39,6 +39,7 @@ import { findPosterForRelease, releaseTitle } from '@/utils/downloadPoster';
 import { selectSubtitlesSize } from '@/store/movies/movies.selectors';
 import { useAudioTranscode } from './useAudioTranscode';
 import { useCastSession } from './useCastSession';
+import type { CastSubtitles } from '@/services/cast';
 import CastingScreen from './CastingScreen';
 import { useSubtitleAutoSync } from './useSubtitleAutoSync';
 import { usePictureRect } from './usePictureRect';
@@ -669,7 +670,26 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
 
     // Playing on a TV: the player becomes its remote control, see useCastSession
     const castTitle = releaseTitle(title || '').title || title || movie?.title || '';
-    const cast = useCastSession(videoRef, { src: playbackSrc, title: castTitle, poster: cover || poster || undefined });
+    // What the TV shows as subtitles: the player's, while they are on
+    const castSubtitles = useMemo<CastSubtitles | null>(() => (isSubtitlesEnabled && parsedSubtitles.length ? {
+        cues: parsedSubtitles,
+        delay: subtitleDelay,
+        rate: subtitleRate,
+        language: subtitleLangForPrefs || null,
+        style: {
+            color: playerPrefs.subtitleColor,
+            background: playerPrefs.subtitleBackground,
+            font: playerPrefs.subtitleFont,
+            size: subtitlesSize,
+        },
+    } : null), [isSubtitlesEnabled, parsedSubtitles, subtitleDelay, subtitleRate, subtitleLangForPrefs,
+        playerPrefs.subtitleColor, playerPrefs.subtitleBackground, playerPrefs.subtitleFont, subtitlesSize]);
+    const cast = useCastSession(videoRef, {
+        src: playbackSrc,
+        title: castTitle,
+        poster: cover || poster || undefined,
+        subtitles: castSubtitles,
+    });
     // Audio the player can't decode (DTS, AC3...) is converted by the server, see useAudioTranscode.
     // Not while casting: the TV reads the movie itself
     const audioTranscode = useAudioTranscode(videoRef, playbackSrc, isReadyToPlay && !cast.isCasting);

@@ -7,10 +7,12 @@ import {
     CastDevice,
     CastState,
     CastStatus,
+    CastSubtitles,
     castErrorMessage,
     getCastDevices,
     getCastStatus,
     sendCastCommand,
+    setCastSubtitles,
     startCasting,
     stopCasting,
 } from '@/services/cast';
@@ -31,6 +33,8 @@ const PLAYING_STATES = new Set<CastState>(['connecting', 'loading', 'buffering',
 
 /** How long a jump is shown at its target while the TV still reports where it was */
 const SEEK_GRACE_MS = 5000;
+/** Subtitle changes are sent once they stop for this long */
+const SUBTITLES_SETTLE_MS = 700;
 const DEVICES_REFRESH_MS = 4000;
 /** A cast that fails this soon after it started is a refusal of the movie, not a loss */
 const FAILED_START_MS = 30000;
@@ -69,7 +73,7 @@ export type CastSession = {
  */
 export const useCastSession = (
     videoRef: RefObject<HTMLVideoElement | null>,
-    { src, title, poster }: { src: string; title?: string; poster?: string },
+    { src, title, poster, subtitles }: { src: string; title?: string; poster?: string; subtitles: CastSubtitles | null },
 ): CastSession => {
     const socket = useAppSelector(selectSocket);
     const [devices, setDevices] = useState<CastDevice[]>([]);
@@ -83,8 +87,8 @@ export const useCastSession = (
 
     const statusRef = useRef<CastStatus | null>(status);
     statusRef.current = status;
-    const optionsRef = useRef({ src, title, poster });
-    optionsRef.current = { src, title, poster };
+    const optionsRef = useRef({ src, title, poster, subtitles });
+    optionsRef.current = { src, title, poster, subtitles };
     /** The user stopped the cast while the TV was playing: the movie plays on here */
     const resumeOnEndRef = useRef(false);
     /** Whether the movie was playing here when the cast started, and when that was */
@@ -114,17 +118,27 @@ export const useCastSession = (
         return () => window.clearInterval(timer);
     }, [isCasting, isStarting, socket]);
 
+    // The TV shows the player's subtitles: another file, turning them off, a new delay or look is
+    // sent on (once it settles: the delay is often nudged several times in a row)
+    useEffect(() => {
+        if (!isCasting) return;
+        const timer = window.setTimeout(() => {
+            setCastSubtitles(src, subtitles).catch((reason) => console.warn('Could not send the subtitles to the TV:', reason));
+        }, SUBTITLES_SETTLE_MS);
+        return () => window.clearTimeout(timer);
+    }, [isCasting, src, subtitles]);
+
     const searchDevices = useCallback(() => {
         getCastDevices().then(setDevices).catch((reason) => console.warn('Could not list cast devices:', reason));
     }, []);
 
     const start = useCallback(async (deviceId: string, deviceName: string, startAt: number) => {
-        const { src: castSrc, title: castTitle, poster: castPoster } = optionsRef.current;
+        const { src: castSrc, title: castTitle, poster: castPoster, subtitles: castSubtitles } = optionsRef.current;
         if (!castSrc) return;
         setIsStarting(true);
         setError(null);
         try {
-            setAnyStatus(await startCasting({ deviceId, src: castSrc, title: castTitle, poster: castPoster, startAt }));
+            setAnyStatus(await startCasting({ deviceId, src: castSrc, title: castTitle, poster: castPoster, startAt, subtitles: castSubtitles }));
         } catch (reason) {
             setError(castErrorMessage(reason, `Couldn't cast to ${deviceName}.`));
         } finally {

@@ -1,6 +1,7 @@
 import { Client, DefaultMediaReceiver, MediaStatus, ReceiverStatus } from 'castv2-client';
 import { CastDevice, getDevice } from './discovery.js';
-import { addSource, ensureCastServer, removeSource } from './castServer.js';
+import { addSource, ensureCastServer, removeSource, setSubtitleSource } from './castServer.js';
+import { CastSubtitles, subtitlesContentKey, toTextTrackStyle, toVtt } from './subtitles.js';
 import { localAddressFor } from './network.js';
 import { checkCastable } from './compat.js';
 import {
@@ -54,6 +55,8 @@ const SEEK_GATHER_MS = 500;
 /** A converted movie that ends this long before its end was cut short (the conversion failed) */
 const EARLY_END_SECONDS = 60;
 const MAX_EARLY_END_RESUMES = 3;
+/** The TV's subtitle track */
+const SUBTITLES_TRACK = 1;
 
 type Session = {
     id: number;
@@ -86,6 +89,13 @@ type Session = {
     /** The user stopped it: the TV's player closing is expected, not news */
     stopping: boolean;
     media: { address: string; port: number; title: string; image: string | null };
+    /** The player's subtitles, shown on the TV (null: none) */
+    subtitles: CastSubtitles | null;
+    /**
+     * The subtitles the TV has: it reads their file only when it is given the movie. Which ones
+     * (their cues and timing), whether they show, and their look. Null: the movie came without.
+     */
+    tvSubtitles: { content: string; active: boolean; style: string } | null;
     status: CastStatus;
 };
 
@@ -284,7 +294,8 @@ const loadAttempt = async (current: Session, at: number, autoplay: boolean) => {
     } else {
         const { conversion } = attempt;
         offset = at;
-        // Copied video starts on the keyframe before `at`: that frame is the TV's time 0
+        // Copied video starts on the keyframe before `at`: that frame is the TV's time 0 (the
+        // sound starts there too, see startConversion)
         if (conversion.video.copy && at > 0) {
             try {
                 const keyframe = await findStreamStart(current.stream.src, at);
@@ -312,10 +323,29 @@ const loadAttempt = async (current: Session, at: number, autoplay: boolean) => {
     current.loading = true;
     current.mediaSessionId = null;
 
+    // The subtitles are made when the TV asks for them: on the TV's clock for this load (offset)
+    setSubtitleSource(token, () => {
+        if (!current.subtitles) return null;
+        console.log(`[cast] The TV read its subtitles (from ${offset.toFixed(1)}s of the movie)`);
+        return toVtt(current.subtitles, offset);
+    });
+    const subtitles = current.subtitles;
     const media = {
         contentId: `http://${current.media.address}:${current.media.port}/cast/${token}/media`,
         contentType,
         streamType: 'BUFFERED',
+        ...(subtitles ? {
+            tracks: [{
+                trackId: SUBTITLES_TRACK,
+                type: 'TEXT',
+                subtype: 'SUBTITLES',
+                trackContentId: `http://${current.media.address}:${current.media.port}/cast/${token}/subtitles/${SUBTITLES_TRACK}.vtt`,
+                trackContentType: 'text/vtt',
+                name: 'Subtitles',
+                ...(subtitles.language ? { language: subtitles.language } : {}),
+            }],
+            textTrackStyle: toTextTrackStyle(subtitles.style),
+        } : {}),
         ...(duration > offset ? { duration: duration - offset } : {}),
         metadata: {
             type: 0,
@@ -327,13 +357,22 @@ const loadAttempt = async (current: Session, at: number, autoplay: boolean) => {
     // On a refusal `loading` stays on: the TV's news about what it refused is old once the next
     // way is tried (and when none is left, the session ends)
     const loaded = await withTimeout(new Promise<MediaStatus>((resolve, reject) => {
-        player.load(media, { autoplay, currentTime: attempt.level === 'direct' ? Math.max(0, at) : 0 },
+        player.load(media, {
+            autoplay,
+            currentTime: attempt.level === 'direct' ? Math.max(0, at) : 0,
+            ...(subtitles ? { activeTrackIds: [SUBTITLES_TRACK] } : {}),
+        },
             (error, status) => (error || !status ? reject(error ?? new Error('Load failed')) : resolve(status)));
     }), LOAD_TIMEOUT_MS, `${current.device.name} took too long to start the movie.`);
     if (session !== current) return;
     current.mediaSessionId = typeof loaded.mediaSessionId === 'number' ? loaded.mediaSessionId : null;
+    current.tvSubtitles = subtitles
+        ? { content: subtitlesContentKey(subtitles), active: true, style: JSON.stringify(subtitles.style) }
+        : null;
     current.loading = false;
     fromMediaStatus(current, loaded);
+    // The subtitles may have changed while the TV was being given the movie
+    if (current.subtitles !== subtitles) applySubtitles(current);
 };
 
 /** Gives the TV the movie from `at`, trying the next way of sending it each time it is refused */
@@ -375,13 +414,14 @@ export type StartCastOptions = {
     title?: string;
     poster?: string;
     startAt?: number;
+    subtitles?: CastSubtitles | null;
 };
 
 /**
  * Plays the player's movie on a device, from `startAt`. Ends any cast already on. Resolves once
  * the TV accepted the movie; fails with a CastError the player can show.
  */
-export const startCast = async ({ deviceId, src, title, poster, startAt = 0 }: StartCastOptions) => {
+export const startCast = async ({ deviceId, src, title, poster, startAt = 0, subtitles = null }: StartCastOptions) => {
     const device = getDevice(deviceId);
     if (!device) throw new CastError(404, 'This device is no longer on the network.');
     const stream = ownStreamUrl(src);
@@ -433,6 +473,8 @@ export const startCast = async ({ deviceId, src, title, poster, startAt = 0 }: S
         poll: null,
         stopping: false,
         media: { address, port, title: title || 'Strimz', image: publicImage(poster) },
+        subtitles,
+        tvSubtitles: null,
         status: {
             ...IDLE,
             active: true,
@@ -577,6 +619,68 @@ export const sendCastCommand = (command: CastCommand) => {
             update(current, { muted: !!command.value });
             return client.setVolume({ muted: !!command.value }, () => {});
     }
+};
+
+/**
+ * The player's subtitles changed (another file, turned off or on, a new delay or look): the TV
+ * gets the movie again from where it is, with them. (Its player only takes subtitles with the movie.)
+ */
+export const setCastSubtitles = (src: string, subtitles: CastSubtitles | null) => {
+    const current = session;
+    if (!current || current.status.src !== src) return;
+    if (JSON.stringify(current.subtitles) === JSON.stringify(subtitles)) return;
+    current.subtitles = subtitles;
+    applySubtitles(current);
+};
+
+/** Asks the TV to show or hide its subtitle track, or to draw it differently */
+const editTracks = (current: Session, changes: { activeTrackIds?: number[]; textTrackStyle?: object }) => new Promise<boolean>((resolve) => {
+    if (!current.player) return resolve(false);
+    try {
+        current.player.media.sessionRequest({ type: 'EDIT_TRACKS_INFO', ...changes }, (error) => {
+            if (error) console.warn('[cast] The TV refused the subtitle change:', error.message);
+            resolve(!error);
+        });
+    } catch {
+        resolve(false);
+    }
+});
+
+/**
+ * Brings the TV's subtitles in line with the player's. Showing, hiding and their look change on
+ * the TV as it plays; other subtitles, or a new delay, mean giving it the movie again from where it
+ * is (it reads the subtitle file only then).
+ */
+const applySubtitles = (current: Session) => {
+    // Not given the movie yet, or being given it: the subtitles go with it
+    if (!current.player || current.loading || current.seek) return;
+    if (current.status.state === 'ended') return;
+    const subtitles = current.subtitles;
+    const tv = current.tvSubtitles;
+
+    const reload = () => restartFrom(current, current.status.currentTime, current.status.state !== 'paused');
+
+    if (!subtitles) {
+        if (!tv?.active) return;
+        tv.active = false;
+        void editTracks(current, { activeTrackIds: [] }).then((done) => {
+            if (!done && session === current) reload();
+        });
+        return;
+    }
+    if (!tv || tv.content !== subtitlesContentKey(subtitles)) return reload();
+
+    const style = JSON.stringify(subtitles.style);
+    if (tv.active && tv.style === style) return;
+    const changes = {
+        ...(!tv.active ? { activeTrackIds: [SUBTITLES_TRACK] } : {}),
+        ...(tv.style !== style ? { textTrackStyle: toTextTrackStyle(subtitles.style) } : {}),
+    };
+    tv.active = true;
+    tv.style = style;
+    void editTracks(current, changes).then((done) => {
+        if (!done && session === current) reload();
+    });
 };
 
 /** Stops the movie on the TV (it goes back to its home screen) and ends the session */

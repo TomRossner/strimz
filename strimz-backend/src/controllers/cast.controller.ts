@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { listDevices, onDevicesChange, searchDevices } from '../cast/discovery.js';
-import { CastCommand, CastError, getCastStatus, onCastStatus, sendCastCommand, startCast, stopCast } from '../cast/session.js';
+import { CastCommand, CastError, getCastStatus, onCastStatus, sendCastCommand, setCastSubtitles, startCast, stopCast } from '../cast/session.js';
+import { readSubtitles } from '../cast/subtitles.js';
 import { ioServer } from '../index.js';
 
 // Every window of the app hears about devices and the cast: the player may reopen mid-cast
@@ -24,7 +25,7 @@ export const getStatus = (req: Request, res: Response) => {
     res.status(200).json(getCastStatus());
 };
 
-/** POST /api/cast/start { deviceId, src, title?, poster?, startAt? } */
+/** POST /api/cast/start { deviceId, src, title?, poster?, startAt?, subtitles? } */
 export const start = async (req: Request, res: Response) => {
     const { deviceId, src, title, poster, startAt } = req.body ?? {};
     if (typeof deviceId !== 'string' || typeof src !== 'string') {
@@ -37,6 +38,7 @@ export const start = async (req: Request, res: Response) => {
             title: typeof title === 'string' ? title : undefined,
             poster: typeof poster === 'string' ? poster : undefined,
             startAt: Number(startAt) || 0,
+            subtitles: readSubtitles(req.body?.subtitles),
         });
         return res.status(200).json(status);
     } catch (error) {
@@ -56,6 +58,14 @@ export const command = (req: Request, res: Response) => {
     } catch (error) {
         return sendError(res, error);
     }
+};
+
+/** POST /api/cast/subtitles { src, subtitles }: what the TV shows as subtitles (null: none) */
+export const subtitles = (req: Request, res: Response) => {
+    const { src } = req.body ?? {};
+    if (typeof src !== 'string') return res.status(400).json({ error: 'A video is needed.' });
+    setCastSubtitles(src, readSubtitles(req.body?.subtitles));
+    return res.status(200).json(getCastStatus());
 };
 
 /** POST /api/cast/stop */

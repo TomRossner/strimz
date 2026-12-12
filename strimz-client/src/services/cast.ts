@@ -31,6 +31,16 @@ export type CastStatus = {
     updatedAt: number;
 };
 
+/** The player's subtitles, for the TV: its cues as they are, with the timing and look it shows them with */
+export type CastSubtitles = {
+    cues: { start: number; end: number; text: string }[];
+    /** A cue shows while (movie time × rate + delay) is within it */
+    delay: number;
+    rate: number;
+    language: string | null;
+    style: { color: string; background: string; font: string; size: number };
+};
+
 export type CastCommand =
     | { action: 'play' }
     | { action: 'pause' }
@@ -51,10 +61,22 @@ export const getCastDevices = async () => (await axios.get<{ devices: CastDevice
 
 export const getCastStatus = async () => (await axios.get<CastStatus>(`${CAST_URL}/status`)).data;
 
-export const startCasting = async (options: { deviceId: string; src: string; title?: string; poster?: string; startAt: number }) => (
+export const startCasting = async (options: {
+    deviceId: string;
+    src: string;
+    title?: string;
+    poster?: string;
+    startAt: number;
+    subtitles: CastSubtitles | null;
+}) => (
     await axios.post<CastStatus>(`${CAST_URL}/start`, options)
 ).data;
 
 export const sendCastCommand = async (command: CastCommand) => (await axios.post<CastStatus>(`${CAST_URL}/command`, command)).data;
+
+/** The subtitles changed (another file, turned off, a new delay or look): the TV follows */
+export const setCastSubtitles = async (src: string, subtitles: CastSubtitles | null) => {
+    await axios.post(`${CAST_URL}/subtitles`, { src, subtitles });
+};
 
 export const stopCasting = async () => (await axios.post<CastStatus>(`${CAST_URL}/stop`)).data;
