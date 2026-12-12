@@ -17,6 +17,8 @@ declare global {
             /** Opens the app's release notes (GitHub releases) in the browser */
             openChangelog: () => void;
             notify: (title: string, body: string) => void;
+            /** A movie is playing on a TV (or stopped): the computer stays awake meanwhile */
+            setCastActive?: (active: boolean) => void;
 
             openDirectoryDialog: () => Promise<string | null>;
             openSubtitlesDirectoryDialog: () => Promise<string | null>;

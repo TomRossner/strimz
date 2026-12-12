@@ -38,6 +38,8 @@ import { Movie } from '../MovieCard';
 import { findPosterForRelease, releaseTitle } from '@/utils/downloadPoster';
 import { selectSubtitlesSize } from '@/store/movies/movies.selectors';
 import { useAudioTranscode } from './useAudioTranscode';
+import { useCastSession } from './useCastSession';
+import CastingScreen from './CastingScreen';
 import { useSubtitleAutoSync } from './useSubtitleAutoSync';
 import { usePictureRect } from './usePictureRect';
 import SubtitleSyncToast from './SubtitleSyncToast';
@@ -340,15 +342,19 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         videoRef.current.currentTime = newTime;
     }
 
+    // The controls stay while the cast list is open (waiting for TVs, the pointer still) and while
+    // casting (the player is the TV's remote: there is no picture to uncover). Set below.
+    const keepControlsRef = useRef(false);
+
     const handleMouseMove = useCallback(() => {
         setControlsVisible(true);
         
-        if (isSubtitlesSizeModalOpen || isInfoPanelOpen || subtitlesSelectorTabOpen) return;
+        if (isSubtitlesSizeModalOpen || isInfoPanelOpen || subtitlesSelectorTabOpen || keepControlsRef.current) return;
 
         if (mouseMoveTimeoutRef.current) clearTimeout(mouseMoveTimeoutRef.current);
 
         mouseMoveTimeoutRef.current = setTimeout(() => {
-            if (isSubtitlesSizeModalOpen || isInfoPanelOpen || subtitlesSelectorTabOpen) return;
+            if (isSubtitlesSizeModalOpen || isInfoPanelOpen || subtitlesSelectorTabOpen || keepControlsRef.current) return;
             setControlsVisible(false);
         }, 2000);
     }, [isSubtitlesSizeModalOpen, isInfoPanelOpen, subtitlesSelectorTabOpen]);
@@ -661,8 +667,17 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
         setPlaybackError('');
     }
 
-    // Audio the player can't decode (DTS, AC3...) is converted by the server, see useAudioTranscode
-    const audioTranscode = useAudioTranscode(videoRef, playbackSrc, isReadyToPlay);
+    // Playing on a TV: the player becomes its remote control, see useCastSession
+    const castTitle = releaseTitle(title || '').title || title || movie?.title || '';
+    const cast = useCastSession(videoRef, { src: playbackSrc, title: castTitle, poster: cover || poster || undefined });
+    // Audio the player can't decode (DTS, AC3...) is converted by the server, see useAudioTranscode.
+    // Not while casting: the TV reads the movie itself
+    const audioTranscode = useAudioTranscode(videoRef, playbackSrc, isReadyToPlay && !cast.isCasting);
+    const [isCastMenuOpen, setIsCastMenuOpen] = useState(false);
+    keepControlsRef.current = isCastMenuOpen || cast.isCasting;
+    useEffect(() => {
+        if (isCastMenuOpen || cast.isCasting) setControlsVisible(true);
+    }, [isCastMenuOpen, cast.isCasting]);
     // Subtitles lined up with the dialogue: started from the subtitles panel, its result shows over the video
     const subtitleAutoSync = useSubtitleAutoSync(videoRef, playbackSrc, parsedSubtitles);
     const pictureRect = usePictureRect(videoRef, containerRef, playbackSrc, isReadyToPlay);
@@ -1157,6 +1172,23 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             </div>
                         )}
 
+                        {cast.error && (
+                            <div
+                                role='status'
+                                className='pointer-events-auto flex items-center gap-3 px-3 py-2 rounded-md bg-stone-900/95 border border-amber-500/60 text-sm text-white shadow-lg select-none'
+                            >
+                                <span className='text-amber-300'>{cast.error}</span>
+                                <button
+                                    type='button'
+                                    aria-label='Dismiss'
+                                    onClick={cast.dismissError}
+                                    className='shrink-0 text-stone-400 hover:text-white cursor-pointer'
+                                >
+                                    <RxCross2 />
+                                </button>
+                            </div>
+                        )}
+
                         <SubtitleSyncToast autoSync={subtitleAutoSync} />
                         </div>
 
@@ -1260,6 +1292,17 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             )} */}
                         </video>
 
+                        {cast.isCasting && cast.status && (
+                            <CastingScreen
+                                status={cast.status}
+                                image={poster || cover || undefined}
+                                title={castTitle}
+                                onStop={() => void cast.stopCast()}
+                            />
+                        )}
+
+                        {/* The TV shows the movie: no subtitles over the casting screen */}
+                        <div className={cast.isCasting ? 'hidden' : 'contents'}>
                         <Subtitles
                             currentSubtitle={currentSubtitle}
                             setCurrentSubtitle={setCurrentSubtitle}
@@ -1268,6 +1311,7 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             picture={pictureRect}
                             controlsVisible={controlsVisible}
                         />
+                        </div>
 
                         {showPlayNext && (
                             <PlayNextOverlay
@@ -1331,6 +1375,8 @@ const Player = ({ src }: React.VideoHTMLAttributes<HTMLVideoElement>) => {
                             handleFullScreen={toggleFullscreen}
                             handleSkipForward={handleSkipForward}
                             handleSkipBackward={handleSkipBackward}
+                            cast={cast}
+                            onCastMenuOpenChange={setIsCastMenuOpen}
                         />
                     </div>
                 ) : (

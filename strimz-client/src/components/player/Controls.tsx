@@ -1,5 +1,7 @@
 import React, { ChangeEvent, RefObject, useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import Button from '../Button';
+import CastMenu from './CastMenu';
+import type { CastSession } from './useCastSession';
 import { BsPause, BsPlay } from 'react-icons/bs';
 import { IoExpandOutline, IoVolumeHighOutline, IoVolumeLowOutline, IoVolumeMediumOutline, IoVolumeMuteOutline } from 'react-icons/io5';
 import { twMerge } from 'tailwind-merge';
@@ -57,6 +59,10 @@ interface ControlsProps {
     onSubtitleRemoved?: () => void;
     /** Subtitle auto-sync, run from the subtitles panel (its toast shows over the video) */
     autoSync: SubtitleAutoSync;
+    /** Casting to a TV: the Cast button and its list */
+    cast: CastSession;
+    /** The cast list opened or closed (the player keeps its controls shown meanwhile) */
+    onCastMenuOpenChange?: (open: boolean) => void;
 }
 
 const Controls = ({
@@ -76,6 +82,8 @@ const Controls = ({
     handleSkipBackward,
     onSubtitleRemoved,
     autoSync,
+    cast,
+    onCastMenuOpenChange,
 }: ControlsProps) => {
     const dispatch = useAppDispatch();
     const [searchParams] = useSearchParams();
@@ -182,6 +190,9 @@ const Controls = ({
     const [speedPanelVisible, setSpeedPanelVisible] = useState(false);
     const [audioTracks, setAudioTracks] = useState<{ index: number; label: string }[]>([]);
     const [volumeSliderVisible, setVolumeSliderVisible] = useState<boolean>(false);
+    const [castMenuOpen, setCastMenuOpen] = useState(false);
+    // Bumped when another panel opens: the cast list closes
+    const [castMenuCloseSignal, setCastMenuCloseSignal] = useState(0);
 
     const handleVolumeChange = (ev: ChangeEvent<HTMLInputElement>) => {
         setVolume(ev.target.valueAsNumber);
@@ -881,7 +892,7 @@ const Controls = ({
     }, [videoRef, setIsPlaying]);
     
   // Any dialog of the controls open (subtitles, font size, speed, volume)
-  const isDialogOpen = subtitlesSelectorTabOpen || isSubtitlesSizeModalOpen || speedPanelVisible || volumeSliderVisible;
+  const isDialogOpen = subtitlesSelectorTabOpen || isSubtitlesSizeModalOpen || speedPanelVisible || volumeSliderVisible || castMenuOpen;
 
   return (
     <div
@@ -981,6 +992,7 @@ const Controls = ({
                     stop(e);
                     setSpeedPanelVisible((open) => !open);
                     setVolumeSliderVisible(false);
+                    setCastMenuCloseSignal((signal) => signal + 1);
                     if (subtitlesSelectorTabOpen) {
                         dispatch(closeModal('subtitlesSize'));
                         dispatch(closeModal('subtitlesSelectorTab'));
@@ -1002,6 +1014,19 @@ const Controls = ({
                     ))}
                 </select>
             )}
+            <CastMenu
+                cast={cast}
+                closeSignal={castMenuCloseSignal}
+                onOpenChange={(open) => {
+                    setCastMenuOpen(open);
+                    onCastMenuOpenChange?.(open);
+                    if (!open) return;
+                    setSpeedPanelVisible(false);
+                    setVolumeSliderVisible(false);
+                    dispatch(closeModal('subtitlesSize'));
+                    dispatch(closeModal('subtitlesSelectorTab'));
+                }}
+            />
             <Button
                 title='Picture in picture'
                 onClick={(e) => {
@@ -1023,6 +1048,7 @@ const Controls = ({
                         setVolumeSliderVisible(false);
                     }
                     setSpeedPanelVisible(false);
+                    setCastMenuCloseSignal((signal) => signal + 1);
 
                     if (subtitlesSelectorTabOpen) {
                         dispatch(closeModal('subtitlesSize'));
@@ -1043,6 +1069,7 @@ const Controls = ({
                     stop(e);
                     setVolumeSliderVisible(!volumeSliderVisible);
                     setSpeedPanelVisible(false);
+                    setCastMenuCloseSignal((signal) => signal + 1);
 
                     if (subtitlesSelectorTabOpen) {
                         dispatch(closeModal('subtitlesSize'));

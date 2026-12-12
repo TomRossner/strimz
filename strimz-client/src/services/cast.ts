@@ -1,0 +1,58 @@
+import axios from 'axios';
+import { API_URL } from '@/utils/constants';
+
+/** A Chromecast, or a TV with Chromecast built in, found on the network */
+export type CastDevice = {
+    id: string;
+    name: string;
+    model: string;
+};
+
+export type CastState = 'connecting' | 'loading' | 'buffering' | 'playing' | 'paused' | 'ended' | 'stopped' | 'error';
+
+/** The cast as the backend last heard from the TV */
+export type CastStatus = {
+    active: boolean;
+    deviceId: string | null;
+    deviceName: string | null;
+    /** The player's address of the movie being cast */
+    src: string | null;
+    state: CastState;
+    /** Where the TV was in the movie at updatedAt */
+    currentTime: number;
+    duration: number;
+    /** The TV's volume, 0 to 1 */
+    volume: number;
+    muted: boolean;
+    error: string | null;
+    /** When this was true (Date.now() of the backend: the same computer) */
+    updatedAt: number;
+};
+
+export type CastCommand =
+    | { action: 'play' }
+    | { action: 'pause' }
+    | { action: 'seek'; value: number }
+    | { action: 'volume'; value: number }
+    | { action: 'mute'; value: boolean };
+
+const CAST_URL = `${API_URL}/cast`;
+
+/** The backend's message for a failed request, else a general one */
+export const castErrorMessage = (error: unknown, fallback = 'Casting failed.') => {
+    if (axios.isAxiosError(error)) return (error.response?.data as { error?: string } | undefined)?.error || fallback;
+    return fallback;
+};
+
+/** The devices found so far. Asking also keeps the search going for another minute. */
+export const getCastDevices = async () => (await axios.get<{ devices: CastDevice[] }>(`${CAST_URL}/devices`)).data.devices;
+
+export const getCastStatus = async () => (await axios.get<CastStatus>(`${CAST_URL}/status`)).data;
+
+export const startCasting = async (options: { deviceId: string; src: string; title?: string; poster?: string; startAt: number }) => (
+    await axios.post<CastStatus>(`${CAST_URL}/start`, options)
+).data;
+
+export const sendCastCommand = async (command: CastCommand) => (await axios.post<CastStatus>(`${CAST_URL}/command`, command)).data;
+
+export const stopCasting = async () => (await axios.post<CastStatus>(`${CAST_URL}/stop`)).data;
