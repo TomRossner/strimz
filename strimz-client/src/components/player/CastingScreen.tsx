@@ -12,6 +12,10 @@ const STATE_TEXT: Record<CastStatus['state'], string> = {
     error: '',
 };
 
+const stateText = (status: CastStatus) => (status.converted && status.state === 'loading'
+    ? 'Converting the movie for the TV…'
+    : STATE_TEXT[status.state]);
+
 interface CastingScreenProps {
     status: CastStatus;
     /** The movie's backdrop or poster, shown in place of the video */
@@ -34,7 +38,10 @@ const CastingScreen = ({ status, image, title, onStop }: CastingScreenProps) => 
             <MdCastConnected className='text-6xl text-blue-400' />
             {title && <p className='max-w-xl text-2xl font-semibold'>{title}</p>}
             <p className='text-lg text-stone-200'>Casting to {status.deviceName || 'your TV'}</p>
-            {STATE_TEXT[status.state] && <p className='text-sm text-stone-400'>{STATE_TEXT[status.state]}</p>}
+            {stateText(status) && <p className='text-sm text-stone-400'>{stateText(status)}</p>}
+            {status.converted && status.state !== 'loading' && (
+                <p className='text-xs text-stone-500'>Converted for the TV as it plays</p>
+            )}
             <button
                 type='button'
                 onClick={(event) => {

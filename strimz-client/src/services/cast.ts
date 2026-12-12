@@ -24,6 +24,8 @@ export type CastStatus = {
     /** The TV's volume, 0 to 1 */
     volume: number;
     muted: boolean;
+    /** The movie is converted for the TV as it plays: jumping elsewhere takes a few seconds */
+    converted: boolean;
     error: string | null;
     /** When this was true (Date.now() of the backend: the same computer) */
     updatedAt: number;
