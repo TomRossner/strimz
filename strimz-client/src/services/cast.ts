@@ -56,8 +56,10 @@ export const castErrorMessage = (error: unknown, fallback = 'Casting failed.') =
     return fallback;
 };
 
-/** The devices found so far. Asking also keeps the search going for another minute. */
-export const getCastDevices = async () => (await axios.get<{ devices: CastDevice[] }>(`${CAST_URL}/devices`)).data.devices;
+/** The devices found so far. Asking also keeps the search going for another minute (`restart`: starts it over). */
+export const getCastDevices = async (restart = false) => (
+    await axios.get<{ devices: CastDevice[] }>(`${CAST_URL}/devices`, { params: restart ? { restart } : undefined })
+).data.devices;
 
 export const getCastStatus = async () => (await axios.get<CastStatus>(`${CAST_URL}/status`)).data;
 

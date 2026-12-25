@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { twMerge } from 'tailwind-merge';
-import { MdCast, MdCastConnected } from 'react-icons/md';
+import { MdCast, MdCastConnected, MdRefresh } from 'react-icons/md';
 import Button from '../Button';
 import LoadingIcon from '../LoadingIcon';
 import type { CastSession } from './useCastSession';
@@ -20,8 +20,12 @@ interface CastMenuProps {
 const CastMenu = ({ cast, onOpenChange, closeSignal }: CastMenuProps) => {
     const [isOpen, setIsOpen] = useState(false);
     const [searchedLong, setSearchedLong] = useState(false);
+    /** Each retry gives the search its time again */
+    const [retries, setRetries] = useState(0);
+    /** The list shrinks away from the mouse on a retry: it stays open until the retry is over */
+    const isRetrying = retries > 0 && !searchedLong;
     const closeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const { devices, status, isCasting, isStarting, listDevices, startCast, stopCast } = cast;
+    const { devices, status, isCasting, isStarting, listDevices, retrySearch, startCast, stopCast } = cast;
 
     const setOpen = (open: boolean) => {
         setIsOpen(open);
@@ -41,13 +45,18 @@ const CastMenu = ({ cast, onOpenChange, closeSignal }: CastMenuProps) => {
     useEffect(() => {
         listDevices(isOpen);
         if (!isOpen) return;
+        return () => listDevices(false);
+    }, [isOpen, listDevices]);
+
+    useEffect(() => {
+        if (!isOpen) {
+            setRetries(0);
+            return;
+        }
         setSearchedLong(false);
         const timer = setTimeout(() => setSearchedLong(true), NOTHING_FOUND_AFTER_MS);
-        return () => {
-            clearTimeout(timer);
-            listDevices(false);
-        };
-    }, [isOpen, listDevices]);
+        return () => clearTimeout(timer);
+    }, [isOpen, retries]);
 
     useEffect(() => () => {
         if (closeTimeout.current) clearTimeout(closeTimeout.current);
@@ -77,6 +86,7 @@ const CastMenu = ({ cast, onOpenChange, closeSignal }: CastMenuProps) => {
                     closeTimeout.current = null;
                 }}
                 onMouseLeave={() => {
+                    if (isRetrying) return;
                     closeTimeout.current = setTimeout(() => {
                         setOpen(false);
                         closeTimeout.current = null;
@@ -112,6 +122,21 @@ const CastMenu = ({ cast, onOpenChange, closeSignal }: CastMenuProps) => {
                         <span title='Looking for more TVs' className='flex'>
                             <LoadingIcon size={14} />
                         </span>
+                    )}
+                    {searchedLong && (
+                        <button
+                            type='button'
+                            title='Look for TVs again'
+                            aria-label='Look for TVs again'
+                            onClick={() => {
+                                setSearchedLong(false);
+                                setRetries((count) => count + 1);
+                                retrySearch();
+                            }}
+                            className='shrink-0 cursor-pointer rounded-sm p-1 text-stone-300 hover:bg-stone-700 hover:text-white'
+                        >
+                            <MdRefresh className='text-lg' />
+                        </button>
                     )}
                 </div>
 

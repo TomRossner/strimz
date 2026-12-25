@@ -57,6 +57,8 @@ export type CastSession = {
     error: string | null;
     /** Keeps the device list fresh (and the search going) while the list is shown */
     listDevices: (shown: boolean) => void;
+    /** Starts the search for TVs over */
+    retrySearch: () => void;
     startCast: (device: CastDevice) => Promise<void>;
     stopCast: () => Promise<void>;
     dismissError: () => void;
@@ -128,9 +130,11 @@ export const useCastSession = (
         return () => window.clearTimeout(timer);
     }, [isCasting, src, subtitles]);
 
-    const searchDevices = useCallback(() => {
-        getCastDevices().then(setDevices).catch((reason) => console.warn('Could not list cast devices:', reason));
+    const searchDevices = useCallback((restart = false) => {
+        getCastDevices(restart).then(setDevices).catch((reason) => console.warn('Could not list cast devices:', reason));
     }, []);
+
+    const retrySearch = useCallback(() => searchDevices(true), [searchDevices]);
 
     const start = useCallback(async (deviceId: string, deviceName: string, startAt: number) => {
         const { src: castSrc, title: castTitle, poster: castPoster, subtitles: castSubtitles } = optionsRef.current;
@@ -363,7 +367,7 @@ export const useCastSession = (
     useEffect(() => {
         if (!isListing) return;
         searchDevices();
-        const timer = window.setInterval(searchDevices, DEVICES_REFRESH_MS);
+        const timer = window.setInterval(() => searchDevices(), DEVICES_REFRESH_MS);
         return () => window.clearInterval(timer);
     }, [isListing, searchDevices]);
 
@@ -374,6 +378,7 @@ export const useCastSession = (
         isStarting,
         error,
         listDevices: setIsListing,
+        retrySearch,
         startCast,
         stopCast,
         dismissError: () => setError(null),

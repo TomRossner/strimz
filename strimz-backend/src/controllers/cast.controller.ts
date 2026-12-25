@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { listDevices, onDevicesChange, searchDevices } from '../cast/discovery.js';
+import { listDevices, onDevicesChange, restartSearch, searchDevices } from '../cast/discovery.js';
 import { CastCommand, CastError, getCastStatus, onCastStatus, sendCastCommand, setCastSubtitles, startCast, stopCast } from '../cast/session.js';
 import { readSubtitles } from '../cast/subtitles.js';
 import { ioServer } from '../index.js';
@@ -14,9 +14,10 @@ const sendError = (res: Response, error: unknown) => {
     return res.status(500).json({ error: 'Casting failed.' });
 };
 
-/** GET /api/cast/devices: the devices found so far. Starts (or extends) the search for a minute. */
+/** GET /api/cast/devices: the devices found so far. Starts (or extends) the search for a minute; ?restart=true starts it over. */
 export const getDevices = (req: Request, res: Response) => {
-    searchDevices();
+    if (req.query.restart === 'true') restartSearch();
+    else searchDevices();
     res.status(200).json({ devices: listDevices().map(({ id, name, model }) => ({ id, name, model })) });
 };
 

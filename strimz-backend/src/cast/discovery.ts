@@ -38,6 +38,8 @@ let queryTimer: NodeJS.Timeout | null = null;
 let stopTimer: NodeJS.Timeout | null = null;
 let scanTimer: NodeJS.Timeout | null = null;
 let scanning = false;
+/** A scan was due while another ran (the search was restarted): it follows at once */
+let scanAgain = false;
 /** What devices said about themselves ("SRV name" -> data): it may come over several responses */
 const heard = new Map<string, unknown>();
 
@@ -142,7 +144,10 @@ const handleScanned = ({ id, name, model, host }: ScannedDevice) => {
 };
 
 const scan = async () => {
-    if (scanning) return;
+    if (scanning) {
+        scanAgain = true;
+        return;
+    }
     scanning = true;
     try {
         await scanNetwork(handleScanned);
@@ -151,7 +156,8 @@ const scan = async () => {
     } finally {
         scanning = false;
         if (scanTimer) clearTimeout(scanTimer);
-        scanTimer = queryTimer ? setTimeout(scan, SCAN_EVERY_MS) : null;
+        scanTimer = queryTimer ? setTimeout(scan, scanAgain ? 0 : SCAN_EVERY_MS) : null;
+        scanAgain = false;
     }
 };
 
@@ -215,6 +221,12 @@ export const searchDevices = () => {
     query();
     queryTimer = setInterval(query, QUERY_EVERY_MS);
     scanTimer = setTimeout(scan, SCAN_AFTER_MS);
+};
+
+/** Looks again from the start, on the networks the computer has now (a VPN may have been turned off) */
+export const restartSearch = () => {
+    close();
+    searchDevices();
 };
 
 /** Stops looking for devices now (the backend is shutting down) */
